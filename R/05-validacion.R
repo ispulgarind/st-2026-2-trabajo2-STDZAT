@@ -80,3 +80,51 @@ raices_modelo <- function(modelo, nombre = NULL) {
   
   return(tabla)
 }
+
+
+# LJUNG-BOX
+ljung_box <- function(modelo, nombre = NULL, m = c(12, 24, 36)) {
+  
+  if (is.null(nombre)) nombre <- "Modelo"
+  
+  residuos <- na.omit(as.numeric(residuals(modelo)))
+  
+  orden <- modelo$arma
+  p <- orden[1]
+  q <- orden[2]
+  
+  if (any(m <= p + q)) {
+    stop("Cada m debe ser mayor que p + q.")
+  }
+  
+  if (any(m >= length(residuos))) {
+    stop("Cada m debe ser menor que el número de residuos.")
+  }
+  
+  resultados <- lapply(m, function(K) {
+    
+    prueba <- stats::Box.test(
+      residuos,
+      lag = K,
+      type = "Ljung-Box",
+      fitdf = p + q
+    )
+    
+    Q <- unname(prueba$statistic)
+    gl <- unname(prueba$parameter)
+    
+    data.frame(
+      Modelo = nombre,
+      Rezago = K,
+      Estadistico_Q = Q,
+      Grados_libertad = gl,
+      Valor_critico = qchisq(0.95, df = gl),
+      Valor_p = prueba$p.value
+    )
+  })
+  
+  tabla <- do.call(rbind, resultados)
+  rownames(tabla) <- NULL
+  
+  return(tabla)
+}
