@@ -115,3 +115,22 @@ perfil_lambda <- function(y, orden = c(0, 1, 0), tendencia = TRUE,
        ic = range(lambdas[ok]),
        orden = orden, tendencia = tendencia)
 }
+
+
+# FUNCIÓN PARA GRAFICAR EL PERFIL DE BOX-COX
+graficar_perfil <- function(resultado, titulo) {
+  
+  ggplot(resultado$perfil, aes(x = lambda, y = loglik)) +
+    geom_line(color = "purple") +
+    geom_vline(
+      xintercept = resultado$lambda_hat,
+      linetype = "dashed",
+      color = "purple"
+    ) +
+    labs(
+      title = titulo,
+      x = expression(lambda),
+      y = "Log-verosimilitud"
+    ) +
+    theme_minimal()
+}
