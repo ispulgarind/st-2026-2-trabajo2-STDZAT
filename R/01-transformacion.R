@@ -89,3 +89,29 @@ boxcox_inv <- function(z, lambda) {
     (lambda * z + 1)^(1 / lambda)
   }
 }
+
+
+# PERFIL DE LOG-VEROSIMILITUD DE BOX-COX
+perfil_lambda <- function(y, orden = c(0, 1, 0), tendencia = TRUE,
+                          lambdas = seq(-2, 4, by = 0.05)) {
+  if (any(y <= 0)) stop("La serie debe tener valores positivos.")
+  n <- length(y)
+  d <- orden[2]
+  y_esc <- y / mean(y)                      # escala interna, solo para el perfil
+  xr <- if (tendencia) matrix(seq_len(n), ncol = 1) else NULL
+  ll <- sapply(lambdas, function(l) {
+    fit <- tryCatch(
+      arima(boxcox_tr(y_esc, l), order = orden, xreg = xr, method = "ML"),
+      error = function(e) NULL)
+    if (is.null(fit)) return(NA_real_)
+    as.numeric(logLik(fit)) + (l - 1) * sum(log(y_esc[(d + 1):n]))
+  })
+  if (anyNA(ll)) warning(sum(is.na(ll)), " valores de lambda no convergieron.")
+  i <- which.max(ll)
+  if (i %in% c(1, length(lambdas))) warning("El máximo está en el borde de la malla.")
+  ok <- !is.na(ll) & ll >= ll[i] - qchisq(0.95, 1) / 2
+  list(perfil = data.frame(lambda = lambdas, loglik = ll),
+       lambda_hat = lambdas[i],
+       ic = range(lambdas[ok]),
+       orden = orden, tendencia = tendencia)
+}
