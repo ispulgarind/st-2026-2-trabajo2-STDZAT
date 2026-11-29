@@ -217,3 +217,60 @@ verif <- do.call(rbind, lapply(seq_len(nrow(casos)), function(i) {
 
 verif
 stopifnot(all(verif$dif < 1e-3))   
+
+
+# PRUEBA DE LA MEDIA
+prueba_media <- function(x, nombre, h, modelo = NULL) {
+  
+  n <- length(x)
+  media <- mean(x)
+  varianza <- var(x)
+  
+  # Autocorrelaciones hasta el rezago h
+  ac <- acf(x, plot = FALSE, lag.max = h)$acf[-1]
+  
+  # Factor de la regla SW
+  factor_SW <- 1 + 2 * sum(ac)
+  
+  if (factor_SW > 0) {
+    
+    # Error estándar ajustado según las diapositivas
+    ee <- sqrt(varianza * factor_SW / n)
+    
+    # Estadístico de prueba
+    t <- media / ee
+    
+    metodo <- "Regla SW"
+    
+  } else {
+    
+    # Si el factor no es positivo, se utiliza
+    # el estadístico t de la constante del modelo
+    if (is.null(modelo)) {
+      stop("Debe proporcionar el modelo estimado cuando el factor SW no sea positivo.")
+    }
+    
+    coeficientes <- coef(modelo)
+    errores <- sqrt(diag(modelo$var.coef))
+    
+    t <- coeficientes["intercept"] / errores["intercept"]
+    ee <- errores["intercept"]
+    metodo <- "Estadístico t de la constante del modelo"
+  }
+  
+  data.frame(
+    Serie = nombre,
+    n = n,
+    h = h,
+    Media = media,
+    Factor_SW = factor_SW,
+    EE_ajustado = ee,
+    Estadistico = t,
+    Valor_critico = 2,
+    Valor_p = 2 * pnorm(-abs(t)),
+    Metodo = metodo,
+    Decision = ifelse(abs(t) > 2,
+                      "Incluir constante",
+                      "No incluir constante")
+  )
+}
