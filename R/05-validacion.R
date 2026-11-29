@@ -1,0 +1,82 @@
+# RAICES DEL MODELO
+raices_modelo <- function(modelo, nombre = NULL) {
+  
+  if (is.null(nombre)) {
+    nombre <- "Modelo"
+  }
+  
+  coeficientes <- coef(modelo)
+  orden <- modelo$arma
+  
+  p <- orden[1]
+  q <- orden[2]
+  
+  resultados <- list()
+  
+  # Raíces del polinomio autorregresivo
+  if (p > 0) {
+    
+    ar <- coeficientes[paste0("ar", seq_len(p))]
+    
+    raices_ar <- polyroot(c(1, -ar))
+    
+    resultados[["AR"]] <- data.frame(
+      Modelo = nombre,
+      Parte = "AR",
+      Raiz = raices_ar,
+      Modulo = Mod(raices_ar),
+      Condicion = ifelse(
+        Mod(raices_ar) > 1,
+        "Fuera del círculo unitario",
+        "Dentro o sobre el círculo unitario"
+      )
+    )
+    
+  } else {
+    
+    resultados[["AR"]] <- data.frame(
+      Modelo = nombre,
+      Parte = "AR",
+      Raiz = NA,
+      Modulo = NA,
+      Condicion = "No tiene raíces AR"
+    )
+  }
+  
+  # Raíces del polinomio de promedio móvil
+  if (q > 0) {
+    
+    ma <- coeficientes[paste0("ma", seq_len(q))]
+    
+    # Convención de signos de R
+    raices_ma <- polyroot(c(1, ma))
+    
+    resultados[["MA"]] <- data.frame(
+      Modelo = nombre,
+      Parte = "MA",
+      Raiz = raices_ma,
+      Modulo = Mod(raices_ma),
+      Condicion = ifelse(
+        Mod(raices_ma) > 1,
+        "Fuera del círculo unitario",
+        "Dentro o sobre el círculo unitario"
+      )
+    )
+    
+  } else {
+    
+    resultados[["MA"]] <- data.frame(
+      Modelo = nombre,
+      Parte = "MA",
+      Raiz = NA,
+      Modulo = NA,
+      Condicion = "No tiene raíces MA"
+    )
+  }
+  
+  tabla <- do.call(rbind, resultados)
+  
+  rownames(tabla) <- NULL
+  
+  return(tabla)
+}
