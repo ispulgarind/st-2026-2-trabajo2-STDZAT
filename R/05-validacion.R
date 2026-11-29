@@ -128,3 +128,96 @@ ljung_box <- function(modelo, nombre = NULL, m = c(12, 24, 36)) {
   
   return(tabla)
 }
+
+
+# SOBREAJUSTE
+sobreajuste <- function(W, modelo, d, nombre = NULL) {
+  
+  if (is.null(nombre)) nombre <- "Modelo"
+  
+  W <- as.numeric(W)
+  
+  orden <- modelo$arma
+  p <- orden[1]
+  q <- orden[2]
+  
+  # Función interna para estimar y probar cada modelo ampliado
+  evaluar_modelo <- function(p_nuevo, q_nuevo, parte) {
+    
+    ajuste <- stats::arima(
+      W,
+      order = c(p_nuevo, 0, q_nuevo),
+      include.mean = TRUE,
+      method = "ML"
+    )
+    
+    # Identificar el coeficiente que se acaba de agregar
+    if (parte == "AR") {
+      parametro <- paste0("ar", p_nuevo)
+    } else {
+      parametro <- paste0("ma", q_nuevo)
+    }
+    
+    estimacion <- coef(ajuste)[parametro]
+    error_estandar <- sqrt(diag(ajuste$var.coef))[parametro]
+    
+    n <- length(na.omit(residuals(ajuste)))
+    k <- length(coef(ajuste))
+    gl <- n - k
+    
+    t_obs <- as.numeric(estimacion / error_estandar)
+    t_critico <- qt(0.975, df = gl)
+    valor_p <- 2 * pt(-abs(t_obs), df = gl)
+    
+    decision <- if (valor_p < 0.05) {
+      "Rechazar H0"
+    } else {
+      "No rechazar H0"
+    }
+    
+    lectura <- if (valor_p < 0.05) {
+      "El coeficiente nuevo es significativo; hay evidencia a favor de ampliar el modelo en esta dirección."
+    } else {
+      "El coeficiente nuevo no es significativo; no hay evidencia suficiente para ampliar el modelo en esta dirección."
+    }
+    
+    tabla <- data.frame(
+      Modelo_original = nombre,
+      Ampliacion = parte,
+      Modelo_ampliado = paste0("ARIMA(", p_nuevo, ",", d, ",", q_nuevo, ")"),
+      Parametro_nuevo = parametro,
+      H0 = "Coeficiente nuevo = 0",
+      H1 = "Coeficiente nuevo distinto de 0",
+      Estimacion = as.numeric(estimacion),
+      Error_estandar = as.numeric(error_estandar),
+      Estadistico_t = t_obs,
+      Grados_libertad = gl,
+      Valor_critico = t_critico,
+      Valor_p = valor_p,
+      Decision = decision,
+      Lectura = lectura
+    )
+    
+    list(
+      modelo = ajuste,
+      tabla = tabla
+    )
+  }
+  
+  # Un coeficiente AR adicional
+  ajuste_ar <- evaluar_modelo(p + 1, q, "AR")
+  
+  # Un coeficiente MA adicional
+  ajuste_ma <- evaluar_modelo(p, q + 1, "MA")
+  
+  tabla <- rbind(ajuste_ar$tabla, ajuste_ma$tabla)
+  rownames(tabla) <- NULL
+  
+  return(list(
+    tabla = tabla,
+    modelo_AR = ajuste_ar$modelo,
+    modelo_MA = ajuste_ma$modelo
+  ))
+}
+
+
