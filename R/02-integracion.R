@@ -73,3 +73,111 @@ graficar_acf <- function(y, titulo = "ACF muestral") {
     ) +
     theme_minimal()
 }
+
+
+# PRUEBA ADF: selección de rezagos por BIC en muestra común
+adf_tabla <- function(y, nombre, d, tipo, p_max = NULL,
+                      criterio = "BIC") {
+  
+  # Preparar la serie según el orden de diferenciación
+  x <- if (d == 0) y else diff(y, differences = d)
+  x <- as.numeric(x)
+  
+  # Especificación determinista
+  tipo <- match.arg(tipo, choices = c("none", "drift", "trend"))
+  criterio <- match.arg(criterio, choices = c("BIC", "AIC"))
+  
+  # Máximo de rezagos: regla de Schwert
+  if (is.null(p_max)) {
+    p_max <- floor(12 * (length(x) / 100)^(1/4))
+  }
+  
+  # Construir la regresión ADF para un P dado
+  ajustar_adf <- function(z, tipo, P, desde = P) {
+    
+    dz <- diff(z)
+    
+    datos <- data.frame(
+      dz = dz,
+      zl = head(z, -1),
+      tt = seq_along(dz) + 1
+    )
+    
+    if (P > 0) {
+      for (j in 1:P) {
+        datos[[paste0("dl", j)]] <-
+          c(rep(NA_real_, j), head(dz, -j))
+      }
+    }
+    
+    datos <- datos[(desde + 1):nrow(datos), ]
+    
+    rezagos <- if (P > 0) paste0("dl", 1:P) else character(0)
+    
+    rhs <- paste(c("zl", rezagos), collapse = " + ")
+    
+    formula <- switch(
+      tipo,
+      none  = as.formula(paste("dz ~ 0 +", rhs)),
+      drift = as.formula(paste("dz ~ 1 +", rhs)),
+      trend = as.formula(paste("dz ~ 1 + tt +", rhs))
+    )
+    
+    ajuste <- lm(formula, data = datos)
+    
+    list(
+      fit = ajuste,
+      tau = summary(ajuste)$coefficients["zl", "t value"],
+      N = nrow(datos)
+    )
+  }
+  
+  # Comparar P = 0, ..., p_max en la misma muestra
+  if (p_max >= length(x) - 2) {
+    stop("p_max es demasiado grande para el tamaño de la serie.")
+  }
+  
+  criterios <- sapply(0:p_max, function(P) {
+    ajuste <- ajustar_adf(x, tipo, P, desde = p_max)
+    if (criterio == "BIC") BIC(ajuste$fit) else AIC(ajuste$fit)
+  })
+  
+  P_elegido <- which.min(criterios) - 1
+  
+  resultado <- ajustar_adf(x, tipo, P_elegido)
+  
+  # Valores críticos y p-valor de Dickey-Fuller
+  tendencia <- c(
+    none = "nc",
+    drift = "c",
+    trend = "ct"
+  )[[tipo]]
+  
+  valor_critico <- urca::qunitroot(
+    0.05, N = resultado$N, trend = tendencia
+  )
+  
+  p_valor <- urca::punitroot(
+    resultado$tau, N = resultado$N, trend = tendencia
+  )
+  
+  data.frame(
+    Serie = nombre,
+    d = d,
+    Especificacion = tipo,
+    n_serie = length(x),
+    Rezagos = P_elegido,
+    p_max = p_max,
+    Criterio = criterio,
+    Estadistico = round(resultado$tau, 4),
+    Valor_critico = round(valor_critico, 4),
+    p_valor = round(p_valor, 4),
+    Decision = ifelse(
+      resultado$tau < valor_critico,
+      "Rechaza H0",
+      "No rechaza H0"
+    )
+  )
+}
+
+
