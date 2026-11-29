@@ -66,3 +66,15 @@ graficos_serie <- function(serie, diagnostico, titulo, nombre_eje, unidad) {
     plot_layout(ncol = 2) +
     plot_annotation(title = titulo)
 }
+
+
+# FUNCION PARA TRANSFORMAR LA SERIE 
+boxcox_tr <- function(y, lambda) {
+  if (any(y <= 0)) {
+    stop("La serie debe tener valores positivos.")
+  }
+  if (abs(lambda) < 1e-8) {
+    log(y)
+  } else {(y^lambda - 1) / lambda
+  }
+}
