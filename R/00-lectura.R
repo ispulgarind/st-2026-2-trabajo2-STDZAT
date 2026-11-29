@@ -59,3 +59,134 @@ leer_serie <- function(x, fuente, unidad) {
   
   return(resultado)
 }
+
+
+#GRAFICAR LA SERIE, LA ACF Y LA PACF
+
+# ACF Y PACF
+correlograma <- function(datos, m = NULL) {
+  
+  n <- length(datos)
+  
+  if (is.null(m)) {
+    m <- min(floor(n / 4), 24)
+  }
+  
+  # ACF y PACF directamente de R
+  acf_r <- acf(datos, lag.max = m, plot = FALSE)
+  pacf_r <- pacf(datos, lag.max = m, plot = FALSE)
+  
+  banda <- 1.96 / sqrt(n)
+  
+  # Datos ACF
+  datos_acf <- data.frame(
+    rezago = 1:length(acf_r$acf[-1]),
+    valor = as.numeric(acf_r$acf[-1])
+  )
+  
+  # Datos PACF
+  datos_pacf <- data.frame(
+    rezago = 1:length(pacf_r$acf),
+    valor = as.numeric(pacf_r$acf)
+  )
+  
+  # ACF
+  grafico_acf <- ggplot2::ggplot(
+    datos_acf,
+    ggplot2::aes(x = rezago, y = valor)
+  ) +
+    ggplot2::geom_hline(yintercept = 0) +
+    ggplot2::geom_hline(
+      yintercept = c(-banda, banda),
+      linetype = "dashed",
+      color = "red"
+    ) +
+    ggplot2::geom_segment(
+      ggplot2::aes(
+        xend = rezago,
+        y = 0,
+        yend = valor
+      ),
+      color = "purple"
+    ) +
+    ggplot2::labs(
+      title = "ACF",
+      x = "Rezago",
+      y = "Autocorrelación"
+    ) +
+    ggplot2::theme_minimal()
+  
+  # PACF
+  grafico_pacf <- ggplot2::ggplot(
+    datos_pacf,
+    ggplot2::aes(x = rezago, y = valor)
+  ) +
+    ggplot2::geom_hline(yintercept = 0) +
+    ggplot2::geom_hline(
+      yintercept = c(-banda, banda),
+      linetype = "dashed",
+      color = "red"
+    ) +
+    ggplot2::geom_segment(
+      ggplot2::aes(
+        xend = rezago,
+        y = 0,
+        yend = valor
+      ),
+      color = "purple"
+    ) +
+    ggplot2::labs(
+      title = "PACF",
+      x = "Rezago",
+      y = "Autocorrelación parcial"
+    ) +
+    ggplot2::theme_minimal()
+  
+  panel <- patchwork::wrap_plots(
+    grafico_acf,
+    grafico_pacf,
+    ncol = 1
+  )
+  
+  return(
+    list(
+      acf = as.numeric(acf_r$acf[-1]),
+      pacf = as.numeric(pacf_r$acf),
+      banda = banda,
+      grafico = panel
+    )
+  )
+}
+
+#PANEL DIAGNOSTICO
+panel_diagnostico <- function(
+    datos,
+    nombre = "Serie",
+    nombre_x = "Fecha",
+    nombre_y = "Valor") {
+  
+  # Gráfico de la serie
+  grafico_serie <- ggplot2::ggplot(
+    datos,
+    ggplot2::aes(x = fecha, y = y)
+  ) +
+    ggplot2::geom_line(color = "purple") +
+    ggplot2::labs(
+      title = nombre,
+      x = nombre_x,
+      y = nombre_y
+    ) +
+    ggplot2::theme_minimal()
+  
+  # ACF y PACF
+  resultado_cor <- correlograma(datos$y)
+  
+  grafico_acf <- resultado_cor$grafico[[1]]
+  grafico_pacf <- resultado_cor$grafico[[2]]
+  
+  # Unir gráficos
+  panel <- grafico_serie |
+    (grafico_acf / grafico_pacf)
+  
+  return(panel)
+}
