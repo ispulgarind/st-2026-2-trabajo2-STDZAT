@@ -78,3 +78,14 @@ boxcox_tr <- function(y, lambda) {
   } else {(y^lambda - 1) / lambda
   }
 }
+
+
+# FUNCIÓN PARA INVERTIR LA TRANSFORMACIÓN BOX-COX
+boxcox_inv <- function(z, lambda) {
+  
+  if (abs(lambda) < 1e-8) {
+    exp(z)
+  } else {
+    (lambda * z + 1)^(1 / lambda)
+  }
+}
