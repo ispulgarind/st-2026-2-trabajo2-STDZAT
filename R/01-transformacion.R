@@ -16,3 +16,53 @@ diagnostico_varianza <- function(y, n_bloques = 8, tam = floor((length(y) - 1) /
        lambda = 1 - unname(coef(modelo)[2]),
        obs_usadas = usadas)
 }
+
+
+# FUNCION PARA GRAFICAR LA SERIE Y EL GRAFICO LOG -LOG
+graficos_serie <- function(serie, diagnostico, titulo, nombre_eje, unidad) {
+  
+  # Gráfico original
+  p1 <- ggplot(serie, aes(x = fecha, y = y)) +
+    geom_line(color = "purple", linewidth = 0.7) +
+    labs(
+      title = "Serie en el Tiempo",
+      x = "Fecha",
+      y = nombre_eje,
+      caption = paste("Número de observaciones:", nrow(serie))
+    ) +
+    theme_minimal() +
+    theme(
+      plot.title = element_text(hjust = 0.5),
+      axis.text.x = element_text(angle = 45, hjust = 1)
+    )
+  
+  # Gráfico log-log
+  p2 <- ggplot(diagnostico$datos, aes(x = media, y = sd_diff)) +
+    geom_point(color = "purple", size = 2) +
+    geom_smooth(
+      method = "lm",
+      se = FALSE,
+      color = "purple",
+      linewidth = 0.8
+    ) +
+    scale_x_log10() +
+    scale_y_log10() +
+    labs(
+      title = "Diagnóstico de varianza",
+      x = paste("Nivel medio (", unidad, ")"),
+      y = paste("Desv. estándar de Δy (", unidad, ")"),
+      caption = paste0(
+        "Pendiente = ", round(diagnostico$pendiente, 3),
+        " | λ = ", round(diagnostico$lambda, 3)
+      )
+    ) +
+    theme_minimal() +
+    theme(
+      plot.title = element_text(hjust = 0.5)
+    )
+  
+  # Unir los gráficos
+  p1 + p2 +
+    plot_layout(ncol = 2) +
+    plot_annotation(title = titulo)
+}
