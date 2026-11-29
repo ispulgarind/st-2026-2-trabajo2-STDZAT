@@ -131,3 +131,43 @@ vertices_eacf <- function(tabla, filas = 4, columnas = 6, max_x = 1) {
   
   tibble::as_tibble(cand)
 }
+
+
+# VERIFICACIÓN de eacf_reg() contra TSA::eacf() con series simuladas
+set.seed(2026)
+n <- 200
+sim <- list(
+  ar2    = as.numeric(arima.sim(list(ar = c(0.5, -0.4)), n)),
+  arma11 = as.numeric(arima.sim(list(ar = 0.6, ma = 0.4), n)),
+  ma1    = as.numeric(arima.sim(list(ma = 0.7), n))
+)
+
+ar_max <- 5
+ma_max <- 8
+
+r_prueba <- NULL
+invisible(capture.output(
+  r_prueba <- TSA::eacf(sim[[1]], ar.max = ar_max, ma.max = ma_max)
+))
+print(names(r_prueba))
+print(dim(r_prueba$eacf))      
+
+verif_eacf <- do.call(rbind, lapply(names(sim), function(s) {
+  propia <- eacf_reg(sim[[s]], ar_max = ar_max, ma_max = ma_max)
+  
+  ref <- NULL
+  invisible(capture.output(
+    ref <- TSA::eacf(sim[[s]], ar.max = ar_max, ma.max = ma_max)$eacf
+  ))
+  
+  dim_ok <- isTRUE(all(dim(propia) == dim(ref)))
+  data.frame(
+    serie   = s,
+    dim_ok  = dim_ok,
+    dif_max = if (dim_ok) max(abs(propia - ref), na.rm = TRUE) else NA_real_
+  )
+}))
+
+print(verif_eacf)
+
+stopifnot(all(verif_eacf$dim_ok), all(verif_eacf$dif_max < 1e-6))
