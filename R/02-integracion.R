@@ -181,3 +181,39 @@ adf_tabla <- function(y, nombre, d, tipo, p_max = NULL,
 }
 
 
+# Verificación de adf_tabla() contra urca::ur.df() con series simuladas
+set.seed(2026)
+n <- 150
+
+sim <- list(
+  paseo      = cumsum(rnorm(n)),                                   # raíz unitaria
+  paseo_deriva = cumsum(rnorm(n, mean = 0.5)),                     # raíz unitaria con deriva
+  ar1        = as.numeric(arima.sim(list(ar = 0.5), n)),           # estacionaria
+  tendencia  = 0.3 * seq_len(n) + as.numeric(arima.sim(list(ar = 0.6), n))  # estacionaria alrededor de recta
+)
+
+casos <- expand.grid(serie = names(sim),
+                     tipo  = c("none", "drift", "trend"),
+                     stringsAsFactors = FALSE)
+
+tau_ur <- c(none = "tau1", drift = "tau2", trend = "tau3")
+
+verif <- do.call(rbind, lapply(seq_len(nrow(casos)), function(i) {
+  x  <- sim[[casos$serie[i]]]
+  tp <- casos$tipo[i]
+  
+  # propia: BIC en muestra común, p_max fijo
+  prop <- adf_tabla(x, casos$serie[i], d = 0, tipo = tp, p_max = 4,
+                    criterio = "BIC")
+  
+  # paquete: mismos rezagos que eligió la propia, rezagos fijos
+  ref <- urca::ur.df(x, type = tp, lags = prop$Rezagos, selectlags = "Fixed")
+  tau_ref <- unname(ref@teststat[1, tau_ur[[tp]]])
+  
+  data.frame(serie = casos$serie[i], tipo = tp, rezagos = prop$Rezagos,
+             tau_propia = prop$Estadistico, tau_urdf = round(tau_ref, 4),
+             dif = abs(prop$Estadistico - tau_ref))
+}))
+
+verif
+stopifnot(all(verif$dif < 1e-3))   
