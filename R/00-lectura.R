@@ -47,6 +47,20 @@ leer_serie <- function(x, fuente, unidad) {
     frecuencia <- "otra"
   }
   
+  # Verificar que la serie sea regular (sin períodos faltantes)
+  paso <- switch(frecuencia,
+                 mensual    = "month",
+                 trimestral = "3 months",
+                 NULL)
+  
+  if (!is.null(paso)) {
+    esperadas <- seq(from = fecha[1], by = paso, length.out = length(fecha))
+    if (!all(fecha == esperadas)) {
+      stop("La serie ", frecuencia,
+           " tiene períodos faltantes o fechas irregulares.")
+    }
+  }
+  
   resultado <- tibble::tibble(
     t = seq_along(y),
     fecha = fecha,
@@ -176,7 +190,9 @@ panel_diagnostico <- function(
       x = nombre_x,
       y = nombre_y
     ) +
-    ggplot2::theme_minimal()
+    ggplot2::theme_minimal() +
+    # Título más pequeño para que no se corte cuando el nombre es largo
+    ggplot2::theme(plot.title = ggplot2::element_text(size = 11))
   
   # ACF y PACF
   resultado_cor <- correlograma(datos$y)
@@ -184,9 +200,12 @@ panel_diagnostico <- function(
   grafico_acf <- resultado_cor$grafico[[1]]
   grafico_pacf <- resultado_cor$grafico[[2]]
   
-  # Unir gráficos
-  panel <- grafico_serie |
-    (grafico_acf / grafico_pacf)
+  # Unir gráficos: la serie a la izquierda, ACF y PACF a la derecha
+  panel <- patchwork::wrap_plots(
+    grafico_serie,
+    patchwork::wrap_plots(grafico_acf, grafico_pacf, ncol = 1),
+    ncol = 2
+  )
   
   return(panel)
 }
