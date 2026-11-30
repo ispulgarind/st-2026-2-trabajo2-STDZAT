@@ -22,6 +22,8 @@ resumen_diferencias <- function(y) {
 #GRAFICAR LAS ACF MUESTRALES
 graficar_acf <- function(y, titulo = "ACF muestral") {
   
+  y  <- as.numeric(y)
+  
   # Diferencias
   d1 <- diff(y)
   d2 <- diff(y, differences = 2)
@@ -33,45 +35,43 @@ graficar_acf <- function(y, titulo = "ACF muestral") {
     acf(d2, plot = FALSE, lag.max = 20)
   )
   
+  # Se quita el rezago 0 (siempre vale 1 y aplasta el resto de las barras)
+  rezagos <- lapply(acfs, function(x) as.numeric(x$lag)[-1])
+  valores <- lapply(acfs, function(x) as.numeric(x$acf)[-1])
+  tam     <- sapply(valores, length)
+  
+  etiquetas <- c("g(Zt)", "∇g(Zt)", "∇²g(Zt)")
+  
   # Organizar los resultados
   datos_acf <- data.frame(
-    rezago = unlist(lapply(acfs, function(x) as.numeric(x$lag))),
-    acf = unlist(lapply(acfs, function(x) as.numeric(x$acf))),
-    serie = rep(
-      c("g(Zt)", "∇g(Zt)", "∇²g(Zt)"),
-      times = sapply(acfs, function(x) length(x$acf))
-    ),
-    N = rep(
-      c(length(y), length(d1), length(d2)),
-      times = sapply(acfs, function(x) length(x$acf))
-    )
+    rezago = unlist(rezagos),
+    acf = unlist(valores),
+    serie = rep(etiquetas, times = tam),
+    N = rep(c(length(y), length(d1), length(d2)), times = tam)
   )
   
   # Fijar el orden de los paneles
-  datos_acf$serie <- factor(
-    datos_acf$serie,
-    levels = c("g(Zt)", "∇g(Zt)", "∇²g(Zt)")
-  )
+  datos_acf$serie <- factor(datos_acf$serie, levels = etiquetas)
   
   # Bandas de confianza del 95 %
   datos_acf$limite <- 1.96 / sqrt(datos_acf$N)
   
   # Gráfico
-  ggplot(datos_acf, aes(x = rezago, y = acf)) +
-    geom_hline(yintercept = 0, color = "gray50") +
-    geom_hline(aes(yintercept = limite),
-               color = "red", linetype = "dashed") +
-    geom_hline(aes(yintercept = -limite),
-               color = "red", linetype = "dashed") +
-    geom_segment(aes(xend = rezago, y = 0, yend = acf),
-                 color = "purple", linewidth = 0.7) +
-    facet_grid(serie ~ .) +
-    labs(
+  ggplot2::ggplot(datos_acf, ggplot2::aes(x = rezago, y = acf)) +
+    ggplot2::geom_hline(yintercept = 0, color = "gray50") +
+    ggplot2::geom_hline(ggplot2::aes(yintercept = limite),
+                        color = "red", linetype = "dashed") +
+    ggplot2::geom_hline(ggplot2::aes(yintercept = -limite),
+                        color = "red", linetype = "dashed") +
+    ggplot2::geom_segment(ggplot2::aes(xend = rezago, y = 0, yend = acf),
+                          color = "purple", linewidth = 0.7) +
+    ggplot2::facet_grid(serie ~ .) +
+    ggplot2::labs(
       title = titulo,
       x = "Rezago",
       y = "Autocorrelación"
     ) +
-    theme_minimal()
+    ggplot2::theme_minimal()
 }
 
 
@@ -144,9 +144,10 @@ adf_tabla <- function(y, nombre, d, tipo, p_max = NULL,
   
   P_elegido <- which.min(criterios) - 1
   
+  # Con el P elegido se reestima usando todas las observaciones disponibles
   resultado <- ajustar_adf(x, tipo, P_elegido)
   
-  # Valores críticos y p-valor de Dickey-Fuller
+  # Valores críticos y p-valor de Dickey-Fuller (MacKinnon, 1996)
   tendencia <- c(
     none = "nc",
     drift = "c",
@@ -181,46 +182,61 @@ adf_tabla <- function(y, nombre, d, tipo, p_max = NULL,
 }
 
 
-# Verificación de adf_tabla() contra urca::ur.df() con series simuladas
-set.seed(2026)
-n <- 150
-
-sim <- list(
-  paseo      = cumsum(rnorm(n)),                                   # raíz unitaria
-  paseo_deriva = cumsum(rnorm(n, mean = 0.5)),                     # raíz unitaria con deriva
-  ar1        = as.numeric(arima.sim(list(ar = 0.5), n)),           # estacionaria
-  tendencia  = 0.3 * seq_len(n) + as.numeric(arima.sim(list(ar = 0.6), n))  # estacionaria alrededor de recta
-)
-
-casos <- expand.grid(serie = names(sim),
-                     tipo  = c("none", "drift", "trend"),
-                     stringsAsFactors = FALSE)
-
-tau_ur <- c(none = "tau1", drift = "tau2", trend = "tau3")
-
-verif <- do.call(rbind, lapply(seq_len(nrow(casos)), function(i) {
-  x  <- sim[[casos$serie[i]]]
-  tp <- casos$tipo[i]
+# Verificación de adf_tabla() contra urca::ur.df() con series simuladas.
+# Ya no se ejecuta al cargar el archivo: se llama con verificar_adf() cuando
+# se quiera mostrar la verificación. No deja objetos en el entorno global y
+# restaura el generador de números aleatorios al terminar.
+verificar_adf <- function(semilla = 2026, n = 150, tol = 1e-3) {
   
-  # propia: BIC en muestra común, p_max fijo
-  prop <- adf_tabla(x, casos$serie[i], d = 0, tipo = tp, p_max = 4,
-                    criterio = "BIC")
+  if (exists(".Random.seed", envir = globalenv())) {
+    semilla_previa <- get(".Random.seed", envir = globalenv())
+    on.exit(assign(".Random.seed", semilla_previa, envir = globalenv()),
+            add = TRUE)
+  }
+  set.seed(semilla)
   
-  # paquete: mismos rezagos que eligió la propia, rezagos fijos
-  ref <- urca::ur.df(x, type = tp, lags = prop$Rezagos, selectlags = "Fixed")
-  tau_ref <- unname(ref@teststat[1, tau_ur[[tp]]])
+  sim <- list(
+    paseo        = cumsum(rnorm(n)),                                   # raíz unitaria
+    paseo_deriva = cumsum(rnorm(n, mean = 0.5)),                       # raíz unitaria con deriva
+    ar1          = as.numeric(arima.sim(list(ar = 0.5), n)),           # estacionaria
+    tendencia    = 0.3 * seq_len(n) + as.numeric(arima.sim(list(ar = 0.6), n))  # estacionaria alrededor de recta
+  )
   
-  data.frame(serie = casos$serie[i], tipo = tp, rezagos = prop$Rezagos,
-             tau_propia = prop$Estadistico, tau_urdf = round(tau_ref, 4),
-             dif = abs(prop$Estadistico - tau_ref))
-}))
-
-verif
-stopifnot(all(verif$dif < 1e-3))   
+  casos <- expand.grid(serie = names(sim),
+                       tipo  = c("none", "drift", "trend"),
+                       stringsAsFactors = FALSE)
+  
+  tau_ur <- c(none = "tau1", drift = "tau2", trend = "tau3")
+  
+  verif <- do.call(rbind, lapply(seq_len(nrow(casos)), function(i) {
+    x  <- sim[[casos$serie[i]]]
+    tp <- casos$tipo[i]
+    
+    # propia: BIC en muestra común, p_max fijo
+    prop <- adf_tabla(x, casos$serie[i], d = 0, tipo = tp, p_max = 4,
+                      criterio = "BIC")
+    
+    # paquete: mismos rezagos que eligió la propia, rezagos fijos
+    ref <- urca::ur.df(x, type = tp, lags = prop$Rezagos, selectlags = "Fixed")
+    tau_ref <- unname(ref@teststat[1, tau_ur[[tp]]])
+    
+    data.frame(serie = casos$serie[i], tipo = tp, rezagos = prop$Rezagos,
+               tau_propia = prop$Estadistico, tau_urdf = round(tau_ref, 4),
+               dif = abs(prop$Estadistico - tau_ref))
+  }))
+  
+  stopifnot(all(verif$dif < tol))
+  verif
+}
 
 
 # PRUEBA DE LA MEDIA
-prueba_media <- function(x, nombre, h, modelo = NULL) {
+# h: número de rezagos para el factor SW (por defecto, la raíz cuadrada de n).
+# valor_critico: se mantiene en 2 (aproximación de 1.96); puede cambiarse.
+# modelo: objeto arima (o la lista de ajustar_modelo) para usar si el factor
+# SW no es positivo.
+prueba_media <- function(x, nombre, h = floor(sqrt(length(x))),
+                         modelo = NULL, valor_critico = 2) {
   
   n <- length(x)
   media <- mean(x)
@@ -238,7 +254,7 @@ prueba_media <- function(x, nombre, h, modelo = NULL) {
     ee <- sqrt(varianza * factor_SW / n)
     
     # Estadístico de prueba
-    t <- media / ee
+    t_obs <- media / ee
     
     metodo <- "Regla SW"
     
@@ -250,10 +266,13 @@ prueba_media <- function(x, nombre, h, modelo = NULL) {
       stop("Debe proporcionar el modelo estimado cuando el factor SW no sea positivo.")
     }
     
+    # Acepta tanto un objeto arima como la lista que devuelve ajustar_modelo()
+    if (!is.null(modelo$modelo)) modelo <- modelo$modelo
+    
     coeficientes <- coef(modelo)
     errores <- sqrt(diag(modelo$var.coef))
     
-    t <- coeficientes["intercept"] / errores["intercept"]
+    t_obs <- coeficientes["intercept"] / errores["intercept"]
     ee <- errores["intercept"]
     metodo <- "Estadístico t de la constante del modelo"
   }
@@ -265,11 +284,11 @@ prueba_media <- function(x, nombre, h, modelo = NULL) {
     Media = media,
     Factor_SW = factor_SW,
     EE_ajustado = ee,
-    Estadistico = t,
-    Valor_critico = 2,
-    Valor_p = 2 * pnorm(-abs(t)),
+    Estadistico = t_obs,
+    Valor_critico = valor_critico,
+    Valor_p = 2 * pnorm(-abs(t_obs)),
     Metodo = metodo,
-    Decision = ifelse(abs(t) > 2,
+    Decision = ifelse(abs(t_obs) > valor_critico,
                       "Incluir constante",
                       "No incluir constante")
   )
