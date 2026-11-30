@@ -1,53 +1,63 @@
 # ACF y PACF MUESTRALES
+# Devuelve el gráfico; las autocorrelaciones y las bandas quedan como atributos
+# ("acf", "pacf", "ruido", "bartlett") por si se quieren citar en el informe.
 acf_pacf_w <- function(w, m = 20, titulo = "") {
   
   n <- length(w)
   r <- acf(w, plot = FALSE, lag.max = m)$acf[-1]
   p <- pacf(w, plot = FALSE, lag.max = m)$acf
+  m_ef <- length(r)
   
   ruido <- 1.96 / sqrt(n)
-  bart <- 1.96 * sqrt((1 + 2 * c(0, cumsum(r^2)[-m])) / n)
+  bart <- 1.96 * sqrt((1 + 2 * c(0, cumsum(r^2)[-m_ef])) / n)
   
   acf_df <- data.frame(
-    k = seq_len(min(length(r), length(bart))),
-    v = head(r, min(length(r), length(bart))),
-    bart = head(bart, min(length(r), length(bart)))
+    k = seq_len(m_ef),
+    v = as.numeric(r),
+    bart = bart
   )
   
   pacf_df <- data.frame(
-    k =  seq_len(min(length(r), length(bart))),
-    v = p
+    k = seq_len(length(p)),
+    v = as.numeric(p)
   )
   
-  p1 <- ggplot(acf_df, aes(k, v)) +
-    geom_hline(yintercept = 0) +
-    geom_segment(aes(xend = k, yend = 0), color = "purple") +
-    geom_hline(yintercept = c(-ruido, ruido),
-               color = "red", linetype = "dashed") +
-    geom_line(aes(y = bart), color = "blue", linetype = "dotted") +
-    geom_line(aes(y = -bart), color = "blue", linetype = "dotted") +
-    labs(
+  p1 <- ggplot2::ggplot(acf_df, ggplot2::aes(k, v)) +
+    ggplot2::geom_hline(yintercept = 0) +
+    ggplot2::geom_segment(ggplot2::aes(xend = k, yend = 0), color = "purple") +
+    ggplot2::geom_hline(yintercept = c(-ruido, ruido),
+                        color = "red", linetype = "dashed") +
+    ggplot2::geom_line(ggplot2::aes(y = bart), color = "blue", linetype = "dotted") +
+    ggplot2::geom_line(ggplot2::aes(y = -bart), color = "blue", linetype = "dotted") +
+    ggplot2::labs(
       title = paste("ACF de", titulo),
       x = "Rezago",
       y = "Autocorrelación",
       caption = "Rojo: ±1,96/√N. Azul: bandas de Bartlett."
     ) +
-    theme_minimal()
+    ggplot2::theme_minimal()
   
-  p2 <- ggplot(pacf_df, aes(k, v)) +
-    geom_hline(yintercept = 0) +
-    geom_segment(aes(xend = k, yend = 0), color = "purple") +
-    geom_hline(yintercept = c(-ruido, ruido),
-               color = "red", linetype = "dashed") +
-    labs(
+  p2 <- ggplot2::ggplot(pacf_df, ggplot2::aes(k, v)) +
+    ggplot2::geom_hline(yintercept = 0) +
+    ggplot2::geom_segment(ggplot2::aes(xend = k, yend = 0), color = "purple") +
+    ggplot2::geom_hline(yintercept = c(-ruido, ruido),
+                        color = "red", linetype = "dashed") +
+    ggplot2::labs(
       title = paste("PACF de", titulo),
       x = "Rezago",
       y = "Autocorrelación parcial",
       caption = "Rojo: ±1,96/√N."
     ) +
-    theme_minimal()
+    ggplot2::theme_minimal()
   
-  p1 / p2
+  g <- patchwork::wrap_plots(p1, p2, ncol = 1)
+  
+  attr(g, "acf") <- as.numeric(r)
+  attr(g, "pacf") <- as.numeric(p)
+  attr(g, "ruido") <- ruido
+  attr(g, "bartlett") <- bart
+  
+  g
 }
 
 
@@ -101,6 +111,11 @@ simbolos_eacf <- function(tab, n) {
 }
 
 
+# Vértices candidatos de la tabla de símbolos.
+# Regla usada (propia, no es la lectura clásica del triángulo): una celda (p, q)
+# con "O" es candidata si, en una ventana triangular de `filas` x `columnas`
+# que parte de esa celda, hay como máximo `max_x` símbolos "X".
+# Debe declararse en el informe, porque puede listar órdenes como (2,1) o (1,2).
 vertices_eacf <- function(tabla, filas = 4, columnas = 6, max_x = 1) {
   if (is.list(tabla)) tabla <- tabla$simbolos
   
@@ -133,41 +148,42 @@ vertices_eacf <- function(tabla, filas = 4, columnas = 6, max_x = 1) {
 }
 
 
-# VERIFICACIÓN de eacf_reg() contra TSA::eacf() con series simuladas
-set.seed(2026)
-n <- 200
-sim <- list(
-  ar2    = as.numeric(arima.sim(list(ar = c(0.5, -0.4)), n)),
-  arma11 = as.numeric(arima.sim(list(ar = 0.6, ma = 0.4), n)),
-  ma1    = as.numeric(arima.sim(list(ma = 0.7), n))
-)
-
-ar_max <- 5
-ma_max <- 8
-
-r_prueba <- NULL
-invisible(capture.output(
-  r_prueba <- TSA::eacf(sim[[1]], ar.max = ar_max, ma.max = ma_max)
-))
-print(names(r_prueba))
-print(dim(r_prueba$eacf))      
-
-verif_eacf <- do.call(rbind, lapply(names(sim), function(s) {
-  propia <- eacf_reg(sim[[s]], ar_max = ar_max, ma_max = ma_max)
+# VERIFICACIÓN de eacf_reg() contra TSA::eacf() con series simuladas.
+# Ya no se ejecuta al cargar el archivo: se llama con verificar_eacf() cuando
+# se quiera mostrar la verificación. No deja objetos en el entorno global y
+# restaura el generador de números aleatorios al terminar.
+verificar_eacf <- function(semilla = 2026, n = 200, ar_max = 5, ma_max = 8,
+                           tol = 1e-6) {
   
-  ref <- NULL
-  invisible(capture.output(
-    ref <- TSA::eacf(sim[[s]], ar.max = ar_max, ma.max = ma_max)$eacf
-  ))
+  if (exists(".Random.seed", envir = globalenv())) {
+    semilla_previa <- get(".Random.seed", envir = globalenv())
+    on.exit(assign(".Random.seed", semilla_previa, envir = globalenv()),
+            add = TRUE)
+  }
+  set.seed(semilla)
   
-  dim_ok <- isTRUE(all(dim(propia) == dim(ref)))
-  data.frame(
-    serie   = s,
-    dim_ok  = dim_ok,
-    dif_max = if (dim_ok) max(abs(propia - ref), na.rm = TRUE) else NA_real_
+  sim <- list(
+    ar2    = as.numeric(arima.sim(list(ar = c(0.5, -0.4)), n)),
+    arma11 = as.numeric(arima.sim(list(ar = 0.6, ma = 0.4), n)),
+    ma1    = as.numeric(arima.sim(list(ma = 0.7), n))
   )
-}))
-
-print(verif_eacf)
-
-stopifnot(all(verif_eacf$dim_ok), all(verif_eacf$dif_max < 1e-6))
+  
+  verif_eacf <- do.call(rbind, lapply(names(sim), function(s) {
+    propia <- eacf_reg(sim[[s]], ar_max = ar_max, ma_max = ma_max)
+    
+    ref <- NULL
+    invisible(capture.output(
+      ref <- TSA::eacf(sim[[s]], ar.max = ar_max, ma.max = ma_max)$eacf
+    ))
+    
+    dim_ok <- isTRUE(all(dim(propia) == dim(ref)))
+    data.frame(
+      serie   = s,
+      dim_ok  = dim_ok,
+      dif_max = if (dim_ok) max(abs(propia - ref), na.rm = TRUE) else NA_real_
+    )
+  }))
+  
+  stopifnot(all(verif_eacf$dim_ok), all(verif_eacf$dif_max < tol))
+  verif_eacf
+}
