@@ -4,6 +4,14 @@
 
 inicio <- Sys.time()
 
+paquetes <- c("ggplot2", "patchwork", "scales", "tibble", "dplyr", "knitr",
+              "forecast", "urca", "tseries", "TSA", "moments")
+
+faltan <- paquetes[!vapply(paquetes, requireNamespace, logical(1), quietly = TRUE)]
+if (length(faltan) > 0) {
+  install.packages(faltan, repos = "https://cloud.r-project.org")
+}
+
 suppressPackageStartupMessages({
   library(ggplot2)
   library(patchwork)
