@@ -1,0 +1,4118 @@
+---
+title: "Trabajo 2 — Equipo STDZAT — Series de tiempo"
+subtitle: "Código del equipo: STDZAT"
+author:
+  - "Isabela Pulgarin Durango"
+  - "Manuela Ramírez Restrepo"
+institute: "Departamento de Estadística - UNALMED"
+date: today
+lang: es
+df-print: paged
+toc: true
+toc-title: "Contenido"
+number-sections: true
+link-citations: true
+format:
+  html:
+    fig-dirs: figs
+    code-fold: show
+    code-tools: true
+    code-summary: "Mostrar/ocultar código"
+    embed-resources: true
+    theme: flatly
+    smooth-scroll: true
+editor_options:
+  chunk_output_type: inline
+editor: 
+  markdown: 
+    wrap: 72
+---
+
+**Código del equipo: STDZAT**
+
+```{r}
+#| echo: true
+#| message: false
+#| warning: false
+# Cargar librerias
+library(ggplot2)
+library(patchwork)
+library(dplyr)
+library(tibble)
+library(knitr)
+library(urca)
+library(forecast)
+library(tseries)
+library(urca)
+
+dir.create("../figs", showWarnings = FALSE)
+```
+
+```{r}
+# Cargar funciones
+source("../R/00-lectura.R")
+source("../R/01-transformacion.R")
+source("../R/02-integracion.R")
+source("../R/03-identificacion.R")
+source("../R/04-modelos.R")
+source("../R/05-validacion.R")
+```
+
+```{r}
+# Cargar las bases
+
+serie1 <- leer_serie(
+  "../datos/STDZAT-serie-1.csv",
+  fuente = "STDZAT-serie-1.csv",
+  unidad = "km"
+)
+
+serie2 <- leer_serie(
+  "../datos/STDZAT-serie-2.csv",
+  fuente = "STDZAT-serie-2.csv",
+  unidad = "usuarios"
+)
+
+serie3 <- leer_serie(
+  "../datos/STDZAT-serie-3.csv",
+  fuente = "STDZAT-serie-3.csv",
+  unidad = "millones de pesos"
+)
+
+```
+
+# Ficha de las series
+
+```{r}
+# Serie 1
+ficha1 <- data.frame(
+  nombre = "Serie 1",
+  unidad = attr(serie1, "unidad"),
+  frecuencia = attr(serie1, "frecuencia"),
+  fecha_inicial = min(serie1$fecha),
+  fecha_final = max(serie1$fecha),
+  T = nrow(serie1),
+  minimo = min(serie1$y),
+  maximo = max(serie1$y),
+  media = mean(serie1$y)
+)
+
+# Serie 2
+ficha2 <- data.frame(
+  nombre = "Serie 2",
+  unidad = attr(serie2, "unidad"),
+  frecuencia = attr(serie2, "frecuencia"),
+  fecha_inicial = min(serie2$fecha),
+  fecha_final = max(serie2$fecha),
+  T = nrow(serie2),
+  minimo = min(serie2$y),
+  maximo = max(serie2$y),
+  media = mean(serie2$y)
+)
+
+# Serie 3
+ficha3 <- data.frame(
+  nombre = "Serie 3",
+  unidad = attr(serie3, "unidad"),
+  frecuencia = attr(serie3, "frecuencia"),
+  fecha_inicial = min(serie3$fecha),
+  fecha_final = max(serie3$fecha),
+  T = nrow(serie3),
+  minimo = min(serie3$y),
+  maximo = max(serie3$y),
+  media = mean(serie3$y)
+)
+
+fichas <- rbind(ficha1, ficha2, ficha3)
+```
+
+```{r}
+# Verificación
+stopifnot(
+  nrow(serie1) == 83,
+  nrow(serie2) == 208,
+  nrow(serie3) == 144
+)
+
+stopifnot(
+  min(serie1$fecha) == as.Date("2005-10-01"),
+  max(serie1$fecha) == as.Date("2026-04-01"),
+  
+  min(serie2$fecha) == as.Date("2022-07-11"),
+  max(serie2$fecha) == as.Date("2026-06-29"),
+  
+  min(serie3$fecha) == as.Date("2014-07-01"),
+  max(serie3$fecha) == as.Date("2026-06-01")
+)
+```
+
+```{r}
+fichas
+```
+
+En la tabla se presentan las características verificadas de las tres series. La Serie 1 corresponde a los kilómetros de fibra óptica en operación, tiene frecuencia trimestral y comprende el periodo entre octubre de 2005 y abril de 2026, con 83 observaciones. Sus valores se encuentran entre 980,2 y 7259,2 km, con una media de 4102,923 km. La Serie 2 corresponde al número de usuarios simultáneos en hora pico, presenta frecuencia semanal y abarca desde julio de 2022 hasta junio de 2026, con 208 observaciones. En este caso, los valores oscilan entre 1642 y 2125 usuarios, con una media de 1842,490 usuarios. Finalmente, la Serie 3 representa los ingresos mensuales por servicios de datos móviles, con frecuencia mensual y un periodo comprendido entre julio de 2014 y junio de 2026, para un total de 144 observaciones. Los ingresos varían entre 1936 y 8815 millones de pesos, con una media de 5295,902 millones de pesos.
+
+Como parte de la verificación de las series, se comprobó la validez de las fechas, el orden temporal de las observaciones, la ausencia de valores faltantes o no numéricos y la cantidad de observaciones esperada para cada archivo. Asimismo, se verificaron las fechas inicial y final. No se encontró ningún fallo en las verificaciones realizadas.
+
+
+# Serie 1
+
+
+## Contexto
+
+Mide los kilómetros de fibra óptica (troncal y de acceso) en operación al cierre de cada trimestre. El rasgo que pesa es el crecimiento por período, es decir, los kilómetros que se agregan cada trimestre. Las cuadrillas, con capacidad de hasta 450 km cada una, se contratan por trimestres completos y con un trimestre de anticipación, de modo que la decisión depende de cuánta red habrá después, no solo de cuánta hay actualmente. Además, el error es asimétrico: quedarse corto puede generar multas de hasta 180 millones por trimestre, mientras que una cuadrilla de más cuesta 95 millones.
+
+
+## Dignóstico inicial
+
+```{r}
+grafico_serie1_diag <- panel_diagnostico(
+  serie1,
+  nombre = "Kilómetros de Fibra Óptica",
+  nombre_x = "Fecha",
+  nombre_y = "Fibra en Operación (km)"
+)
+
+grafico_serie1_diag
+
+ggplot2::ggsave(
+  "../figs/serie-1-diagnostico.png",
+  grafico_serie1_diag,
+  width = 9,
+  height = 6,
+  dpi = 300
+)
+
+```
+La serie de kilómetros de fibra óptica presenta una tendencia creciente marcada desde 2006 hasta 2022. Por ello, no es estacionaria, ya que su media cambia con el tiempo. La ACF presenta un decaimiento lento, mientras que la PACF muestra un corte en el rezago 1. No se observa una estacionalidad clara ni patrones periódicos marcados.
+
+## Escala y estabilización de la varianza
+
+### Gráficos temporales y gráfico Log-Log en diferencias
+
+```{r}
+# Serie 1
+
+diag1 <- diagnostico_varianza(serie1$y)
+
+# Serie 1
+grafico_serie1 <- graficos_serie(
+  serie1, diag1,
+  "Serie 1. Kilómetros de fibra óptica en operación",
+  "Fibra en operación (km)",
+  "km"
+)
+
+grafico_serie1
+
+ggplot2::ggsave(
+  "../figs/serie-1-graficos.png",
+  grafico_serie1,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+```
+```{r}
+diag1$ic_pendiente
+```
+
+La Serie 1 presenta una tendencia creciente aproximadamente lineal. A simple vista no se aprecia una curvatura pronunciada ni un aumento marcado de la dispersión con el nivel, aunque el gráfico log-log sí muestra una relación positiva moderada entre ambos.
+
+En ese gráfico, la relación es positiva entre el nivel medio y la desviación estándar de la primera diferencia. La pendiente estimada es 0,414, con un intervalo de confianza del 95 % entre 0,25 y 0,58, lo que da $\lambda=0,586$, con un intervalo entre 0,421 y 0,751. Ese intervalo excluye 0 y 1, por lo que el diagnóstico gráfico, tomado solo, sugeriría una transformación intermedia, cercana a la raíz cuadrada ($\lambda=0,5$). Sin embargo, este diagnóstico es exploratorio: se hizo con solo 8 bloques consecutivos de igual tamaño, por lo que la pendiente es poco precisa y no debe usarse como criterio de decisión. La decisión sobre $\lambda$ se toma con el perfil de log-verosimilitud de Box y Cox, que usa la serie completa, incluye el jacobiano y se calcula sobre un modelo ARIMA$(0,1,0)$ con tendencia lineal.
+
+Se utiliza la desviación estándar de la primera diferencia porque interesa estudiar la variabilidad de los cambios entre períodos en función del nivel. La desviación de la serie original también estaría influenciada por la tendencia creciente, lo que podría confundir el comportamiento del nivel con la variabilidad de los cambios.
+
+### Perfil de log-verosimilitud y elección de $\lambda$
+
+```{r}
+perfil1 <- perfil_lambda(
+  y = serie1$y,
+  orden = c(0, 1, 0),
+  tendencia = TRUE,
+  lambdas = seq(-2, 4, by = 0.01)
+)
+
+cat("Serie 1 - Perfil de Box-Cox\n")
+cat("Lambda estimado:", round(perfil1$lambda_hat, 2), "\n")
+cat(
+  "IC 95%:",
+  paste0("[", round(perfil1$ic[1], 2), "; ",
+         round(perfil1$ic[2], 2), "]"),
+  "\n"
+)
+```
+
+```{r}
+candidatos <- c(-1, -0.5, 0, 0.5, 1)
+
+cat(
+  "Serie 1 - Valores candidatos de lambda dentro del IC 95%:\n",
+  paste(
+    candidatos[
+      candidatos >= perfil1$ic[1] &
+      candidatos <= perfil1$ic[2]
+    ],
+    collapse = ", "
+  ),
+  "\n"
+)
+
+```
+
+```{r}
+grafico_perfil1 <- graficar_perfil(
+  perfil1,
+  "Serie 1. Perfil de Box-Cox"
+) +
+  geom_vline(
+    xintercept = perfil1$ic,
+    linetype = "dashed",
+    color = "turquoise3"
+  ) +
+  labs(caption = "Líneas discontinuas: extremos del IC del 95 %.")
+grafico_perfil1
+
+ggplot2::ggsave(
+  "../figs/serie-1-perfil-boxcox.png",
+  grafico_perfil1,
+  width = 9,
+  height = 6,
+  dpi = 300
+)
+```
+Para la serie 1 se calculó el perfil de log-verosimilitud de $\lambda$ de la transformación de Box-Cox sobre la serie completa, incluyendo el jacobiano, utilizando un modelo ARIMA $(0,1,0)$ con tendencia lineal. Este modelo se empleó porque permite considerar la diferenciación de la serie y su tendencia, sin incorporar términos autorregresivos ni de media móvil.
+
+El máximo del perfil se obtuvo en $\hat{\lambda}=0.99$, con un intervalo de confianza del 95 % de $[0.97;\,1.02]$. El único valor candidato considerado dentro de este intervalo es $\lambda=1$. Por tanto, se selecciona $\lambda=1$, que corresponde a mantener la serie en su escala original.
+
+### Transformación de la serie
+
+```{r}
+g1 <- boxcox_tr(
+  serie1$y,
+  lambda = 1
+)
+```
+
+
+### Qué representan $g(Z_t)$ y su primera diferencia
+
+La transformación seleccionada es $\lambda=1$, por lo que $g(Z_t)=Z_t-1$, que conserva la escala original de los kilómetros de fibra óptica en operación al cierre del trimestre. Por tanto, $g(Z_t)$ representa aproximadamente el nivel de kilómetros de fibra óptica en operación.
+
+Su primera diferencia, $\nabla g(Z_t)=g(Z_t)-g(Z_{t-1})$, representa el cambio trimestral en los kilómetros de fibra óptica en operación. Como $g(Z_t)=Z_t-1$, se cumple que $\nabla g(Z_t)=Z_t-Z_{t-1}$, por lo que esta diferencia corresponde directamente al aumento o disminución neta de kilómetros entre dos trimestres consecutivos.
+
+## Orden de integración
+
+### Diagnóstico del orden de integración
+
+
+```{r}
+resumen_diferencias(g1)
+```
+
+
+```{r}
+grafico_acf1 <- graficar_acf(
+  serie1$y,
+  "ACF muestral de la Serie 1"
+)
+
+grafico_acf1
+
+ggplot2::ggsave(
+  "../figs/serie-1-acf.png",
+  grafico_acf1,
+  width = 9,
+  height = 6,
+  dpi = 300
+)
+```
+En $g(Z_t)$, la ACF decae lentamente desde valores cercanos a 1 y $r_1=0.9628$, indicando alta persistencia y no estacionariedad. Con la primera diferencia, la varianza disminuye considerablemente y $r_1$ baja a 0.8132, aunque la ACF aún presenta persistencia. En la segunda diferencia, la varianza alcanza su menor valor (11.40) y $r_1=0.5449$, mientras la ACF presenta un comportamiento más cercano a cero.
+
+Por la regla de varianza mínima y la reducción de la persistencia, se propone $d=2$. Aunque aparecen algunos picos en la ACF de la segunda diferencia, el $r_1$ sigue siendo positivo, por lo que no hay evidencia clara de sobrediferenciación. Esta elección se verificará posteriormente con el diagnóstico de los modelos.
+
+### Dickey Fuller Aumentada
+
+Las pruebas se hacen en forma secuencial: primero sobre $g(Z_t)$ y, solo si no se rechaza la raíz unitaria, sobre $\nabla g(Z_t)$ y después sobre $\nabla^2 g(Z_t)$ si hiciera falta.
+
+En todas se elige el número de rezagos $P$ con el criterio BIC, con máximo $P_{\max} = \lfloor 12\,(n/100)^{1/4} \rfloor$, donde $n$ es el número de observaciones de la serie que se prueba.
+
+Como $g(Z_t)$ muestra una tendencia creciente aproximadamente lineal, la primera prueba incluye constante y tendencia.
+
+```{r}
+tabla_serie1 <- rbind(
+  adf_tabla(g1, "Serie 1", d = 0, tipo = "trend", criterio = "BIC"),
+  adf_tabla(g1, "Serie 1", d = 1, tipo = "drift", criterio = "BIC"),
+  adf_tabla(g1, "Serie 1", d = 2, tipo = "none", criterio = "BIC")
+)
+
+tabla_serie1 <- tabla_serie1[, -1]
+
+tabla_serie1
+```
+
+```{r}
+# Tamaño efectivo N de la regresión ADF: (n - 1) - P
+N_adf <- function(fila) {
+  if ("N" %in% names(fila)) fila$N else fila$n_serie - 1 - fila$Rezagos
+}
+
+# Una fila por prueba
+adf_s1_0 <- tabla_serie1[1, ]
+adf_s1_1 <- tabla_serie1[2, ]
+adf_s1_2 <- tabla_serie1[3, ]
+```
+
+#### Prueba 1: $g(Z_t)$, con constante y tendencia
+
+**1. Hipótesis.** Con la regresión
+
+$$\nabla g(Z_t)=\alpha+\beta t+\gamma\, g(Z_{t-1})+\sum_{i=1}^{P}\psi_i\,\nabla g(Z_{t-i})+a_t,$$
+
+$H_0:\gamma=0$ (hay raíz unitaria) frente a $H_1:\gamma<0$ (la serie es estacionaria alrededor de una recta).
+
+**2. Estadístico y distribución.**
+
+$$\tau_\tau=\hat\gamma/EE(\hat\gamma)$$
+
+Bajo $H_0$ sigue la distribución de Dickey y Fuller para la especificación con constante y tendencia (caso $\tau_\tau$), con valores críticos de MacKinnon (1996) para $N=$ `r N_adf(adf_s1_0)`. No es una $t$ de Student ni una normal, por lo que no tiene grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$$\tau_\tau < c_{0,05} =$$ `r round(adf_s1_0$Valor_critico, 2)`.
+
+**4. Valor observado.** Rezagos elegidos con BIC: $P=$ `r adf_s1_0$Rezagos` (de un máximo de `r adf_s1_0$p_max`). $\tau_\tau=$ `r round(adf_s1_0$Estadistico, 4)` y valor p $=$ `r ifelse(adf_s1_0$p_valor < 0.0001, "< 0,0001", round(adf_s1_0$p_valor, 4))`.
+
+**5. Decisión.** `r ifelse(adf_s1_0$Decision == "Rechaza H0", "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** No hay evidencia de que los kilómetros de fibra óptica sean estables alrededor de una recta. Aunque la red crece casi en línea recta, la prueba no distingue ese crecimiento de uno cuyo ritmo cambia por choques que se acumulan: un cambio inesperado en la expansión no se borra con el tiempo y deja el nivel en un lugar nuevo. Por eso no se quita una recta y se pasa a probar la primera diferencia.
+
+#### Prueba 2: $\nabla g(Z_t)$, con constante
+
+La primera diferencia son los kilómetros que se agregan cada trimestre. Como la red crece de manera sostenida, ese aumento fluctúa alrededor de un valor positivo y no alrededor de cero, y no se espera una tendencia en él. Por eso se usa una especificación con constante y sin tendencia (`drift`), sin imponer de antemano que su media sea cero.
+
+**1. Hipótesis.** Con la regresión
+
+$$\nabla^2 g(Z_t)=\alpha+\gamma\,\nabla g(Z_{t-1})+\sum_{i=1}^{P}\psi_i\,\nabla^2 g(Z_{t-i})+a_t,$$
+
+$H_0:\gamma=0$ (la primera diferencia tiene raíz unitaria) frente a $H_1:\gamma<0$ (es estacionaria alrededor de una media constante).
+
+**2. Estadístico y distribución.**
+
+$$\tau_\mu=\hat\gamma/EE(\hat\gamma)$$
+
+Bajo $H_0$ sigue la distribución de Dickey y Fuller para la especificación con constante (caso $\tau_\mu$), con valores críticos de MacKinnon (1996) para $N=$ `r N_adf(adf_s1_1)`.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$$\tau_\mu < c_{0,05} =$$ `r round(adf_s1_1$Valor_critico, 2)`.
+
+**4. Valor observado.** $P=$ `r adf_s1_1$Rezagos` (BIC, máximo `r adf_s1_1$p_max`). $\tau_\mu=$ `r round(adf_s1_1$Estadistico, 4)` y valor p $=$ `r ifelse(adf_s1_1$p_valor < 0.0001, "< 0,0001", round(adf_s1_1$p_valor, 4))`.
+
+**5. Decisión.** `r ifelse(adf_s1_1$Decision == "Rechaza H0", "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** La primera diferencia todavía no es estable: no se descarta su raíz unitaria. En términos del problema, el ritmo al que se agregan kilómetros no regresa por sí solo a un promedio, sino que sus cambios se acumulan. Por eso se pasa a la segunda diferencia.
+
+#### Prueba 3: $\nabla^2 g(Z_t)$, sin constante ni tendencia
+
+La segunda diferencia oscila alrededor de cero y no muestra tendencia (se grafica en la sección siguiente), por lo que se usa la especificación sin constante ni tendencia (`none`).
+
+**1. Hipótesis.** Con la regresión
+
+$$\nabla^3 g(Z_t)=\gamma\,\nabla^2 g(Z_{t-1})+\sum_{i=1}^{P}\psi_i\,\nabla^3 g(Z_{t-i})+a_t,$$
+
+$H_0:\gamma=0$ (la segunda diferencia tiene raíz unitaria) frente a $H_1:\gamma<0$ (es estacionaria alrededor de cero).
+
+**2. Estadístico y distribución.**
+
+$$\tau=\hat\gamma/EE(\hat\gamma)$$
+
+Bajo $H_0$ sigue la distribución de Dickey y Fuller para la especificación sin constante ni tendencia (caso $\tau$), con valores críticos de MacKinnon (1996) para $N=$ `r N_adf(adf_s1_2)`.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$$\tau < c_{0,05} =$$ `r round(adf_s1_2$Valor_critico, 2)`.
+
+**4. Valor observado.** $P=$ `r adf_s1_2$Rezagos` (BIC, máximo `r adf_s1_2$p_max`). $\tau=$ `r round(adf_s1_2$Estadistico, 4)` y valor p $=$ `r ifelse(adf_s1_2$p_valor < 0.0001, "< 0,0001", round(adf_s1_2$p_valor, 4))`.
+
+**5. Decisión.** `r ifelse(adf_s1_2$Decision == "Rechaza H0", "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** La segunda diferencia, que es el cambio de un trimestre a otro en los kilómetros que se agregan, sí es estable: los cambios en el ritmo de expansión no se acumulan sin control. Con dos diferencias se alcanza la estacionariedad, por lo que la secuencia de pruebas indica $d=2$ y una tercera diferencia sería innecesaria.
+
+### La decisión sobre el número de diferencias
+
+```{r}
+# Primera diferencia
+g1_d2 <- diff(g1, differences = 2)
+
+# Crear data frame con los nombres esperados
+g1_d2_df <- data.frame(
+  fecha = seq_along(g1_d2),
+  y = as.numeric(g1_d2)
+)
+
+# Panel de diagnóstico
+grafico_diferencias1 <- panel_diagnostico(
+  g1_d2_df,
+  nombre = "Segunda Diferencia de la serie 1",
+  nombre_x = "Fecha",
+  nombre_y = "Segunda diferencia"
+)
+
+grafico_diferencias1
+
+ggplot2::ggsave(
+  "../figs/serie-1-segunda-diferencia.png",
+  grafico_diferencias1,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+
+```
+
+La evidencia de la prueba ADF indica que la serie no es estacionaria en niveles ni en primera diferencia, y alcanza estacionariedad después de la segunda diferencia. Por tanto, se propone $d=2$.
+
+Al no encontrarse evidencia de estacionariedad alrededor de una recta, no se procede a quitar únicamente una tendencia determinista. En cambio, se diferencia la serie dos veces. Esto implica que un choque sobre la serie original puede tener un efecto persistente sobre su nivel, mientras que al trabajar con la segunda diferencia se modelan los cambios necesarios para obtener una serie estacionaria.
+
+### Decisión sobre la constante $\theta$
+
+La media de la serie diferenciada $W_t=\nabla^2 g(Z_t)$ se prueba con el error estándar que tiene en cuenta la autocorrelación (regla SW), usando $h=9$ rezagos, que es aproximadamente $\sqrt{n}$ para las $n=81$ observaciones de $W_t$.
+
+```{r}
+# PRUEBA DE LA MEDIA - SERIE 1
+prueba_media1 <- prueba_media(
+  x = g1_d2,
+  nombre = "Serie 1",
+  h = 9
+)
+
+knitr::kable(prueba_media1, digits = 5)
+```
+
+**1. Hipótesis.**
+
+$H_0:\theta_0=0$ vs $H_1:\theta_0\neq 0$
+
+donde $\theta_0$ es la media de $W_t$.
+
+**2. Estadístico y distribución.**
+
+$$t_{SW}=\frac{\bar W}{SW},\qquad SW=\sqrt{\frac{\hat\gamma_0}{n}\Big(1+2\sum_{j=1}^{h}r_j\Big)}.$$
+
+Bajo $H_0$ se aproxima a una normal estándar.
+
+**3. Región de rechazo al 5 %.**
+
+Se rechaza $H_0$ si $|t_{SW}|>1{,}96$ (la columna `Valor_critico` de la tabla usa 2, que es su valor aproximado).
+
+**4. Valor observado.**
+
+- $\bar W=$ `r round(prueba_media1$Media, 4)`,
+
+- Factor $1+2\sum r_j=$ `r round(prueba_media1$Factor_SW, 3)`,
+
+- $SW=$ `r round(prueba_media1$EE_ajustado, 4)`
+
+- $t_{SW}=$ `r round(prueba_media1$Estadistico, 3)`
+
+- Valor p $=$ `r round(prueba_media1$Valor_p, 4)`.
+
+**5. Decisión.**
+
+`r ifelse(abs(prueba_media1$Estadistico) > 1.96, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura:** La media de la segunda diferencia, que mide cuánto cambia de un trimestre a otro el aumento de kilómetros, es de `r round(prueba_media1$Media, 4)` km: prácticamente cero y sin diferencia estadística con cero. No hay evidencia de un cambio sistemático en el ritmo trimestral de expansión de la red, por lo que no se incluye la constante $\theta_0$ en el modelo.
+
+## Identificación
+
+### ACF y PACF
+
+```{r}
+grafico_acf_pacf1 <- acf_pacf_w(
+  g1_d2,
+  m = 20,
+  titulo = "W_t"
+)
+
+grafico_acf_pacf1
+
+ggplot2::ggsave(
+  "../figs/serie-1-acf-pacf-diferenciada.png",
+  grafico_acf_pacf1,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+```
+
+Se utiliza un máximo de $m=20$ rezagos, considerando que la muestra contiene 81 observaciones. Este valor permite examinar la dependencia temporal de corto y mediano plazo sin extender demasiado el análisis a rezagos con pocas observaciones.
+
+La ACF presenta valores de $r_1\approx 0.59$, $r_2\approx -0.05$ y $r_3\approx -0.6$. Posteriormente, la mayoría de las autocorrelaciones quedan dentro de las bandas de Bartlett, aunque muestran oscilaciones con cambios de signo. No se observa un corte claro que sugiera un modelo MA de orden bajo. Por su parte, la PACF presenta valores importantes en los rezagos 1 y 2; después, la mayoría queda dentro de las bandas de confianza, salvo algunos valores aislados. Este comportamiento sugiere un modelo AR(2) como candidato principal.
+
+### ESACF
+
+```{r}
+TSA::eacf(g1_d2)
+```
+
+La EACF muestra un primer patrón de ceros en la posición $(2,0)$, lo que sugiere un modelo AR(2). Este resultado es coherente con el comportamiento de la PACF, que presenta valores significativos en los primeros dos rezagos. Sin embargo, el patrón no es perfecto, pues aparecen algunas x en posiciones cercanas, posiblemente debido al tamaño de la muestra.
+
+Por esto, se proponen como candidatos el AR(1) y el AR(2). También se incluye el ARMA(2,1) para evaluar si incorporar un término de media móvil permite representar mejor la dependencia temporal de la serie.
+
+## Estimación y selección
+
+### Métodos de Estimación
+
+#### AR(1)
+
+$$
+(1-\phi_1B)(1-B)^2g(Z_t)=a_t
+$$
+
+```{r}
+aj_ar1 <- ajustar_modelo(
+  z = serie1$y,
+  orden = c(1, 2, 0),
+  lambda = 1,
+  constante = FALSE,
+  metodo = "ML"
+)
+```
+
+```{r}
+aj_ar1$coeficientes
+```
+
+```{r}
+cat("Varianza estimada:", aj_ar1$sigma2, "\n")
+```
+Para la serie 1 se estimó por máxima verosimilitud exacta el modelo ARIMA$(1,2,0)$, dado que la segunda diferencia fue seleccionada como estacionaria. El coeficiente autorregresivo estimado fue $\hat{\phi}_1=0.5699$, con error estándar de $0.0935$ e intervalo de confianza del 95 % de $[0.3866;\,0.7531]$. La varianza estimada de las innovaciones fue $\hat{\sigma}^2=7.7240$.
+
+Dado que no se incluye constante, el modelo estimado, en la notación del curso, es
+
+$$
+(1-0.5699B)(1-B)^2g(Z_t)=a_t,
+$$
+
+donde $a_t$ representa las innovaciones del modelo y $E(a_t)=0$, $\operatorname{Var}(a_t)=7.7240$.
+
+```{r}
+# Ajustes
+
+aj_CSS1 <- ajustar_modelo(
+  z = serie1$y,
+  orden = c(1, 2, 0),
+  lambda = 1,
+  constante = FALSE,
+  metodo = "CSS"
+)
+
+# Tabla comparativa
+tabla_comparacion <- data.frame(
+  Parametro = aj_ar1$coeficientes$parametro,
+  ML = aj_ar1$coeficientes$estimacion,
+  CSS = aj_CSS1$coeficientes$estimacion,
+  EE_ML = aj_ar1$coeficientes$EE,
+  EE_CSS = aj_CSS1$coeficientes$EE
+)
+
+tabla_comparacion <- rbind(
+  tabla_comparacion,
+  data.frame(
+    Parametro = "Varianza",
+    ML = aj_ar1$sigma2,
+    CSS = aj_CSS1$sigma2,
+    EE_ML = NA,
+    EE_CSS = NA
+  )
+)
+
+tabla_comparacion
+```
+
+
+
+```{r}
+phi1 <- aj_ar1$modelo$coef["ar1"]
+raices <- polyroot(c(1, -phi1))
+
+datos_raices <- data.frame(
+  Real = Re(raices),
+  Imaginaria = Im(raices)
+)
+
+theta <- seq(0, 2*pi, length.out = 300)
+
+circulo <- data.frame(
+  Real = cos(theta),
+  Imaginaria = sin(theta)
+)
+
+
+grafico_raices_ar1 <- ggplot() +
+  geom_path(
+    data = circulo,
+    aes(x = Real, y = Imaginaria),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_point(
+    data = datos_raices,
+    aes(x = Real, y = Imaginaria),
+    color = "purple",
+    size = 3
+  ) +
+  geom_hline(yintercept = 0, color = "gray60") +
+  geom_vline(xintercept = 0, color = "gray60") +
+  coord_equal() +
+  labs(
+    title = "Raíz del polinomio autorregresivo",
+    subtitle = "Modelo ARIMA(1,2,0)",
+    x = "Parte real",
+    y = "Parte imaginaria"
+  ) +
+  theme_minimal()
+
+grafico_raices_ar1
+
+ggplot2::ggsave(
+  "../figs/serie-1-raices-arima-1-2-0.png",
+  grafico_raices_ar1,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+Las estimaciones obtenidas por máxima verosimilitud exacta (ML) y máxima verosimilitud condicional (CSS) son muy similares. El coeficiente autorregresivo pasa de $0.5699$ con ML a $0.5753$ con CSS, mientras que las varianzas estimadas son $7.7240$ y $7.7929$, respectivamente.
+
+Las pequeñas diferencias entre ambos métodos son esperables, ya que utilizan procedimientos diferentes para tratar las condiciones iniciales. En este caso, las estimaciones son muy cercanas, lo que indica que el método de estimación tiene poca influencia sobre los resultados del modelo.
+
+Además, para el modelo AR(1) estimado, la raíz del polinomio autorregresivo se encuentra fuera del círculo unitario. Así, el componente autorregresivo cumple la condición de estacionariedad y no se encuentra próximo a la frontera de la raíz unitaria.
+
+
+#### AR(2)
+
+$$
+(1-\phi_1B-\phi_2B^2)(1-B)^2g(Z_t)=a_t
+$$
+
+```{r}
+aj_ar2 <- ajustar_modelo(
+  z = serie1$y,
+  orden = c(2, 2, 0),
+  lambda = 1,
+  constante = FALSE,
+  metodo = "ML"
+)
+```
+
+```{r}
+aj_ar2$coeficientes
+```
+
+```{r}
+cat("Varianza estimada:", aj_ar2$sigma2, "\n")
+```
+Para la serie 1 se estimó por máxima verosimilitud exacta el modelo ARIMA$(2,2,0)$, de acuerdo con la selección de $d=2$. Los coeficientes autorregresivos estimados fueron $\hat{\phi}_1=0.9650$ y $\hat{\phi}_2=-0.7708$, con errores estándar de $0.0725$ y $0.0732$, respectivamente. Los intervalos de confianza del 95 % fueron $[0.8230;\,1.1070]$ para $\phi_1$ y $[-0.9142;\,-0.6274]$ para $\phi_2$. Ambos coeficientes son estadísticamente significativos al 5 %, dado que sus intervalos de confianza del 95 % no contienen el valor cero. La varianza estimada de las innovaciones fue $\hat{\sigma}^2=3.3509$.
+
+
+$$
+(1-0.9650B+0.7708B^2)(1-B)^2g(Z_t)=a_t,
+$$
+
+donde $a_t$ representa las innovaciones, con media cero y varianza $3.3509$.
+
+```{r}
+# Ajustes
+
+aj_CSS2 <- ajustar_modelo(
+  z = serie1$y,
+  orden = c(2, 2, 0),
+  lambda = 1,
+  constante = FALSE,
+  metodo = "CSS"
+)
+
+# Tabla comparativa
+tabla_comparacion <- data.frame(
+  Parametro = aj_ar2$coeficientes$parametro,
+  ML = aj_ar2$coeficientes$estimacion,
+  CSS = aj_CSS2$coeficientes$estimacion,
+  EE_ML = aj_ar2$coeficientes$EE,
+  EE_CSS = aj_CSS2$coeficientes$EE
+)
+
+tabla_comparacion <- rbind(
+  tabla_comparacion,
+  data.frame(
+    Parametro = "Varianza",
+    ML = aj_ar2$sigma2,
+    CSS = aj_CSS2$sigma2,
+    EE_ML = NA,
+    EE_CSS = NA
+  )
+)
+
+tabla_comparacion
+```
+
+```{r}
+phi <- aj_ar2$modelo$coef[c("ar1", "ar2")]
+raices <- polyroot(c(1, -phi))
+
+datos_raices <- data.frame(
+  Real = Re(raices),
+  Imaginaria = Im(raices)
+)
+
+theta <- seq(0, 2*pi, length.out = 300)
+
+circulo <- data.frame(
+  Real = cos(theta),
+  Imaginaria = sin(theta)
+)
+
+grafico_raices_ar2 <- ggplot() +
+  geom_path(
+    data = circulo,
+    aes(x = Real, y = Imaginaria),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_point(
+    data = datos_raices,
+    aes(x = Real, y = Imaginaria),
+    color = "purple",
+    size = 3
+  ) +
+  geom_hline(yintercept = 0, color = "gray60") +
+  geom_vline(xintercept = 0, color = "gray60") +
+  coord_equal() +
+  labs(
+    title = "Raíz del polinomio autorregresivo",
+    subtitle = "Modelo ARIMA(2,2,0)",
+    x = "Parte real",
+    y = "Parte imaginaria"
+  ) +
+  theme_minimal()
+
+grafico_raices_ar2
+
+ggplot2::ggsave(
+  "../figs/serie-1-raices-arima-2-2-0.png",
+  grafico_raices_ar2,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+Las estimaciones obtenidas por máxima verosimilitud exacta (ML) y condicional (CSS) son muy similares. El coeficiente autorregresivo de primer orden pasa de $0.9650$ con ML a $0.9688$ con CSS, mientras que el de segundo orden cambia de $-0.7708$ a $-0.7785$. Por tanto, las diferencias entre ambos métodos son pequeñas.
+
+En cuanto a las raíces del polinomio autorregresivo, estas se encuentran fuera del círculo unitario, por lo que se cumple la condición de estacionariedad del modelo. En este caso, los coeficientes estimados mediante ML y CSS son muy próximos entre sí, por lo que no se observa una diferencia importante entre ambos métodos de estimación.
+
+
+#### ARMA(2,1)
+
+$$
+(1-\phi_1B-\phi_2B^2)(1-B)^2g(Z_t)
+=
+(1-\theta_1B)a_t
+$$
+
+```{r}
+aj_ar4 <- ajustar_modelo(
+  z = serie1$y,
+  orden = c(2, 2, 1),
+  lambda = 1,
+  constante = FALSE,
+  metodo = "ML"
+)
+```
+
+```{r}
+aj_ar4$coeficientes
+```
+
+```{r}
+cat("Varianza estimada:", aj_ar4$sigma2, "\n")
+```
+Los coeficientes autorregresivos estimados fueron $\hat{\phi}_1=1.0152$ y $\hat{\phi}_2=-0.7978$, con errores estándar de $0.0968$ y $0.0759$, respectivamente. Sus intervalos de confianza del 95 % fueron $[0.8254;\,1.2049]$ y $[-0.9465;\,-0.6490]$. Por tanto, ambos coeficientes son estadísticamente significativos al 5 %.
+
+El coeficiente de media móvil estimado fue $\text{ma}_1=-0.1162$ (convención del paquete), con un error estándar de $0.1642$ y un intervalo de confianza del 95 % de $[-0.4380;\,0.2055]$. Debido a que este intervalo contiene el cero, el coeficiente no es estadísticamente significativo al 5 %. La varianza estimada de las innovaciones fue $\hat{\sigma}^2=3.3284$.
+
+
+$$
+(1-1.0152B+0.7978B^2)(1-B)^2g(Z_t)
+=
+(1-0.1162B)a_t.
+$$
+
+El paquete reporta $\text{ma}_1=-0.1162$, que equivale a $(1-0.1162B)$ en el polinomio de promedio móvil. En la notación del curso, $1-\theta_1B$, esto corresponde a $\hat{\theta}_1=0.1162$.
+
+```{r}
+# Ajustes
+
+aj_CSS4 <- ajustar_modelo(
+  z = serie1$y,
+  orden = c(2, 2, 1),
+  lambda = 1,
+  constante = FALSE,
+  metodo = "CSS"
+)
+
+# Tabla comparativa
+tabla_comparacion <- data.frame(
+  Parametro = aj_ar4$coeficientes$parametro,
+  ML = aj_ar4$coeficientes$estimacion,
+  CSS = aj_CSS4$coeficientes$estimacion,
+  EE_ML = aj_ar4$coeficientes$EE,
+  EE_CSS = aj_CSS4$coeficientes$EE
+)
+
+tabla_comparacion <- rbind(
+  tabla_comparacion,
+  data.frame(
+    Parametro = "Varianza",
+    ML = aj_ar4$sigma2,
+    CSS = aj_CSS4$sigma2,
+    EE_ML = NA,
+    EE_CSS = NA
+  )
+)
+
+tabla_comparacion
+```
+
+```{r}
+phi <- aj_ar4$modelo$coef[c("ar1", "ar2")]
+raices <- polyroot(c(1, -phi))
+
+datos_raices <- data.frame(
+  Real = Re(raices),
+  Imaginaria = Im(raices)
+)
+
+theta <- seq(0, 2*pi, length.out = 300)
+
+circulo <- data.frame(
+  Real = cos(theta),
+  Imaginaria = sin(theta)
+)
+
+grafico_raices_ar4 <- ggplot() +
+  geom_path(
+    data = circulo,
+    aes(x = Real, y = Imaginaria),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_point(
+    data = datos_raices,
+    aes(x = Real, y = Imaginaria),
+    color = "purple",
+    size = 3
+  ) +
+  geom_hline(yintercept = 0, color = "gray60") +
+  geom_vline(xintercept = 0, color = "gray60") +
+  coord_equal() +
+  labs(
+    title = "Raíz del polinomio autorregresivo",
+    subtitle = "Modelo ARIMA(2,2,1)",
+    x = "Parte real",
+    y = "Parte imaginaria"
+  ) +
+  theme_minimal()
+
+grafico_raices_ar4
+
+ggplot2::ggsave(
+  "../figs/serie-1-raices-arima-2-2-0-ar4.png",
+  grafico_raices_ar4,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+Las estimaciones obtenidas por máxima verosimilitud exacta (ML) y condicional (CSS) son muy similares. El coeficiente autorregresivo de primer orden pasa de $1.0152$ con ML a $1.0164$ con CSS, mientras que el de segundo orden cambia de $-0.7978$ a $-0.8051$. Por su parte, el coeficiente de media móvil pasa de $-0.1162$ a $-0.1102$. Las varianzas estimadas también presentan poca diferencia, con valores de $3.3284$ y $3.3602$, respectivamente.
+
+Las raíces del polinomio autorregresivo se encuentran fuera del círculo unitario, pero muy cerca de su frontera. Esta ubicación indica que el modelo está próximo al límite de estacionariedad y que los efectos de las condiciones iniciales pueden tener mayor influencia en las estimaciones. Sin embargo, las diferencias entre ML y CSS son pequeñas, por lo que ambos métodos conducen a resultados similares. Esto puede relacionarse también con el tamaño de la serie, que permite que la influencia de las condiciones iniciales sea relativamente limitada.
+
+### Criterios de Información
+
+```{r}
+modelos_serie1 <- list(
+  ARIMA_1_2_0 = aj_ar1$modelo,
+  ARIMA_2_2_0 = aj_ar2$modelo,
+  ARIMA_2_2_1 = aj_ar4$modelo
+)
+```
+
+```{r}
+tabla_criterios1 <- criterios(modelos_serie1)
+
+tabla_criterios1
+```
+
+Los criterios AIC y SBC seleccionan el modelo ARIMA$(2,2,0)$, ya que presenta los valores más bajos en ambos casos (AIC = 100.2188 y SBC = 104.9577). Aunque el modelo ARIMA$(2,2,1)$ presenta una varianza estimada ligeramente menor (3.3581 frente a 3.3803), sus valores de AIC y SBC son superiores, con diferencias de 1.4799 y 3.8493, respectivamente. Esto indica que la incorporación del término de media móvil no representa una mejora suficiente para compensar el aumento en la complejidad del modelo. Además, dicho coeficiente no resultó estadísticamente significativo. Por otra parte, el modelo ARIMA$(1,2,0)$ presenta los valores más altos en ambos criterios y una varianza estimada considerablemente mayor. Por tanto, se selecciona el modelo ARIMA$(2,2,0)$, con el cual coinciden los dos criterios de información.
+
+### Selección Automática como contraste
+
+```{r}
+auto_serie1 <- auto.arima(
+  g1,
+  seasonal = FALSE,
+  d = 2,
+  max.d = 2,
+  ic = "aicc",
+  stepwise = FALSE,
+  approximation = FALSE,
+  allowmean = TRUE,
+  allowdrift = FALSE
+)
+
+summary(auto_serie1)
+```
+Como contraste, se aplicó la selección automática mediante la función `auto.arima()` de R. Esta propuso un modelo ARIMA$(2,2,0)$, con coeficientes autorregresivos estimados de $0.9650$ y $-0.7708$, y una varianza de las innovaciones de $3.455$. Este resultado coincide con el modelo seleccionado previamente mediante los criterios AIC y SBC.
+
+La coincidencia indica que ambos procedimientos identifican el mismo orden para la serie 1. En este caso, la selección automática no conduce a una especificación diferente, por lo que no es necesario atribuir diferencias a los procedimientos de selección del número de diferencias o de los órdenes autorregresivos y de media móvil.
+
+## Validación del modelo
+
+### Raíces
+
+```{r}
+tabla_raices <- raices_modelo(
+  modelos_serie1[["ARIMA_2_2_0"]],
+  nombre = "ARIMA(2,2,0)"
+)
+
+tabla_raices
+```
+
+```{r}
+raices_phi <- tabla_raices$Raiz[
+  tabla_raices$Parte == "AR" &
+  !is.na(tabla_raices$Raiz)
+]
+
+datos_raices <- data.frame(
+  Real = Re(raices_phi),
+  Imaginaria = Im(raices_phi)
+)
+
+grafico_raices_completo <- ggplot() +
+  geom_path(
+    data = circulo,
+    aes(x = Real, y = Imaginaria),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_point(
+    data = datos_raices,
+    aes(x = Real, y = Imaginaria),
+    color = "purple",
+    size = 3
+  ) +
+  geom_hline(yintercept = 0, color = "gray60") +
+  geom_vline(xintercept = 0, color = "gray60") +
+  coord_equal(
+    xlim = c(-1.4, 1.4),
+    ylim = c(-1.4, 1.4)
+  ) +
+  labs(
+    title = "Raíces del polinomio autorregresivo",
+    subtitle = "Modelo ARIMA(2,2,0)",
+    x = "Parte real",
+    y = "Parte imaginaria"
+  ) +
+  theme_minimal()
+
+grafico_raices_completo
+
+ggplot2::ggsave(
+  "../figs/serie-1-raices-arima-2-2-0-completo.png",
+  grafico_raices_completo,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+Para el modelo $ARIMA(2,2,0)$, el polinomio autorregresivo presenta dos raíces complejas conjugadas $B=0.6259\pm0.951i$, ambas con módulo $1.14$. Como se encuentran fuera del círculo unitario, el componente autorregresivo de la serie diferenciada cumple la condición de estacionariedad. Por otra parte, $\hat{\theta}(B)=1$ no tiene raíces, por lo que la condición de invertibilidad se cumple y no existen factores comunes entre ambos polinomios. Además, las raíces no están próximas a la unidad, por lo que no hay indicios de una raíz unitaria que sugiera una diferencia adicional. Su naturaleza compleja conjugada se relaciona con un comportamiento oscilatorio de la serie diferenciada.
+
+### Prueba t
+
+Se prueba el último coeficiente de la parte autorregresiva, $\phi_2$, del modelo ARIMA$(2,2,0)$. El modelo no tiene parte de promedio móvil.
+
+```{r}
+modelo <- modelos_serie1[["ARIMA_2_2_0"]]
+
+# Estimación y error estándar del último coeficiente AR
+estimacion <- coef(modelo)["ar2"]
+ee <- sqrt(diag(modelo$var.coef))["ar2"]
+
+# Grados de libertad
+gl <- length(residuals(modelo)) - length(coef(modelo))
+
+# Estadístico y valor p
+t_obs <- as.numeric(estimacion / ee)
+p_valor <- 2 * pt(-abs(t_obs), df = gl)
+
+# Valor crítico
+t_critico <- qt(0.975, df = gl)
+
+data.frame(
+  Parametro = "ar2",
+  Estimacion = as.numeric(estimacion),
+  Error_Estandar = as.numeric(ee),
+  Grados_libertad = gl,
+  Estadistico_t = t_obs,
+  Valor_critico = t_critico,
+  Valor_p = p_valor
+)
+```
+
+**1. Hipótesis.**
+
+$H_0:\phi_2=0$ vs $H_1:\phi_2\neq 0$
+
+(último coeficiente de la parte autorregresiva).
+
+**2. Estadístico y distribución.**
+
+$t=\hat\phi_2/EE(\hat\phi_2)$,
+
+que bajo $H_0$ se compara con una $t$ de Student con $N-M=$ `r gl` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$|t|>$ `r round(t_critico, 3)` (cuantil 0,975 de la $t$ con `r gl` grados de libertad).
+
+**4. Valor observado.**
+
+- $\hat\phi_2=$ `r round(as.numeric(estimacion), 4)`
+
+- $EE=$ `r round(as.numeric(ee), 4)`
+
+- $t=$ `r round(t_obs, 3)`
+
+- valor p $=$ `r ifelse(p_valor < 0.0001, "< 0,0001", round(p_valor, 4))`.
+
+**5. Decisión.** `r ifelse(abs(t_obs) > t_critico, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura:** El segundo coeficiente autorregresivo es distinto de cero con mucha claridad. Su presencia en el modelo está respaldada: la serie de segundas diferencias depende de lo que pasó dos trimestres atrás, además de lo que pasó un trimestre atrás.
+
+#### Matriz de correlaciones
+
+```{r}
+# Convertir la matriz en un data frame
+matriz_cor <- cov2cor(modelo$var.coef)
+
+datos_cor <- as.data.frame(as.table(matriz_cor))
+
+names(datos_cor) <- c("Parametro1", "Parametro2", "Correlacion")
+
+# Gráfico de correlaciones
+grafico_cor1 <- ggplot(datos_cor, aes(
+  x = Parametro1, y = Parametro2,
+  fill = Correlacion
+)) +
+  geom_tile(color = "white", linewidth = 1) +
+  geom_text(
+    aes(label = round(Correlacion, 3)),
+    color = "black",
+    size = 4
+  ) +
+  scale_fill_gradient2(
+    low = "#D1C4E9",
+    mid = "#9575CD",
+    high = "#4A148C",
+    midpoint = 0,
+    limits = c(-1, 1)
+  ) +
+  labs(
+    title = "Matriz de correlaciones de los estimadores",
+    subtitle = "Modelo ARIMA(2,2,0)",
+    x = NULL,
+    y = NULL,
+    fill = "Correlación"
+  ) +
+  coord_equal() +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.text = element_text(color = "black")
+  )
+
+grafico_cor1
+
+ggplot2::ggsave(
+  "../figs/serie-1-matriz-correlaciones.png",
+  grafico_cor1,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+
+La matriz de correlaciones de los estimadores muestra una correlación de $-0.511$ entre los coeficientes autorregresivos $\hat{\phi}_1$ y $\hat{\phi}_2$. Este valor indica una asociación negativa moderada entre sus estimaciones, es decir, valores relativamente mayores de un coeficiente tienden a relacionarse con valores menores del otro. En cuanto a la redundancia, esta correlación no evidencia una dependencia suficientemente fuerte como para considerar que ambos parámetros aportan información repetida al modelo. Por tanto, no se observa una redundancia importante entre los dos coeficientes.
+
+### Residuos en el tiempo
+
+```{r}
+# Extraer residuos del modelo seleccionado
+residuos1 <- as.numeric(
+  residuals(modelos_serie1[["ARIMA_2_2_0"]])
+)
+
+# Crear la estructura de datos requerida
+datos_residuos1 <- data.frame(
+  fecha = seq_along(residuos1),
+  y = residuos1
+)
+
+# Generar el gráfico
+grafico_residuos1 <- panel_diagnostico(
+  datos_residuos1,
+  nombre = "Residuos ARIMA(2,2,0)",
+  nombre_x = "Tiempo",
+  nombre_y = "Residuo"
+)
+
+grafico_residuos1
+
+# Guardar el gráfico
+ggplot2::ggsave(
+  "../figs/serie-1-diagnostico-residuos.png",
+  grafico_residuos1,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+```
+Los residuos del modelo $\text{ARIMA}(2,2,0)$ oscilan alrededor de cero, sin mostrar tendencias ni cambios importantes en su variabilidad. En la ACF, casi todas las autocorrelaciones se encuentran dentro de las bandas de referencia. En la PACF también predominan valores dentro de las bandas. En general, los errores presentan un comportamiento cercano al de un ruido blanco
+
+### Ljung Box
+
+Se evalúan los rezagos $m=12,\,24,\,36$, que, dada la frecuencia trimestral de la serie, corresponden a horizontes de 3, 6 y 9 años. Esto permite examinar la autocorrelación residual en diferentes horizontes.
+
+```{r}
+tabla_ljung1 <- ljung_box(
+  modelos_serie1[["ARIMA_2_2_0"]],
+  nombre = "ARIMA(2,2,0)",
+  m = c(12, 24, 36)
+)
+
+tabla_ljung1
+```
+
+**1. Hipótesis.**
+
+$H_0:\rho_1(a)=\dots=\rho_m(a)=0$ vs $H_1$: al menos una $\rho_j(a)\neq 0$.
+
+**2. Estadístico y distribución.**
+
+$$Q(m)=n(n+2)\sum_{j=1}^{m}\frac{\hat\rho_j(a)^2}{n-j}\;\overset{a}{\sim}\;\chi^2_{m-p-q}$$
+
+con $p+q=2$ para el modelo elegido (dos parámetros autorregresivos y ninguno de promedio móvil), así que los grados de libertad son $m-2$.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$Q(m)>\chi^2_{0,95;\,m-2}$ (columna `Valor_critico` de la tabla).
+
+**4. Valores observados (modelo elegido).**
+
+- Para $m=12$: $Q=$ `r round(tabla_ljung1$Estadistico_Q[1], 2)`, `r tabla_ljung1$Grados_libertad[1]` gl, valor crítico `r round(tabla_ljung1$Valor_critico[1], 2)`, valor p `r round(tabla_ljung1$Valor_p[1], 3)`.
+
+- Para $m=24$: $Q=$ `r round(tabla_ljung1$Estadistico_Q[2], 2)`, `r tabla_ljung1$Grados_libertad[2]` gl, valor crítico `r round(tabla_ljung1$Valor_critico[2], 2)`, valor p `r round(tabla_ljung1$Valor_p[2], 3)`.
+
+- Para $m=36$: $Q=$ `r round(tabla_ljung1$Estadistico_Q[3], 2)`, `r tabla_ljung1$Grados_libertad[3]` gl, valor crítico `r round(tabla_ljung1$Valor_critico[3], 2)`, valor p `r round(tabla_ljung1$Valor_p[3], 3)`.
+
+**5. Decisión.** `r ifelse(all(tabla_ljung1$Valor_p > 0.05), "No se rechaza", "Se rechaza")` $H_0$ en los tres valores de $m$.
+
+**6. Lectura.** No se encuentra evidencia de autocorrelación conjunta en los errores en ninguno de los tres horizontes. Esto indica que el modelo recogió la dependencia temporal de la serie diferenciada. Sin embargo, esto no significa que los errores sean completamente independientes, sino que la prueba no encontró problemas.
+
+### Normalidad
+
+#### Asimetría y Curtosis
+
+```{r}
+asimetria <- moments::skewness(residuos1)
+curtosis <- moments::kurtosis(residuos1)
+
+cat(
+  "Asimetría de los residuos:", round(asimetria, 4), "\n",
+  "Curtosis de los residuos:", round(curtosis, 4), "\n"
+)
+```
+La asimetría de $-0.1195$, cercana a cero, indica que los errores presentan una distribución aproximadamente simétrica. La curtosis de $2.6244$, ligeramente inferior a 3, sugiere una distribución algo menos apuntada que la normal. En conjunto, estos valores son compatibles con una distribución aproximadamente normal
+
+#### Jarque Bera
+
+```{r}
+jb <- jarque.bera.test(residuos1)
+
+cat(
+  "Prueba de Jarque-Bera\n",
+  "Estadístico:", round(as.numeric(jb$statistic), 4), "\n",
+  "Grados de libertad:", as.numeric(jb$parameter), "\n",
+  "Valor p:", round(jb$p.value, 4), "\n"
+)
+```
+
+**1. Hipótesis.**
+
+$H_0:S=0$ y $K=3$ (errores normales)
+
+$H_1:S\neq 0$ o $K\neq 3$,
+
+con $S$ la asimetría y $K$ la curtosis.
+
+**2. Estadístico y distribución.**
+
+$$JB=\frac{n}{6}\Big[S^2+\frac{(K-3)^2}{4}\Big]\;\overset{a}{\sim}\;\chi^2_2.$$
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$JB>\chi^2_{0,95;\,2}=$ `r round(qchisq(0.95, 2), 4)`.
+
+**4. Valor observado.**
+
+- $S=$ `r round(asimetria, 4)`
+
+- $K=$ `r round(curtosis, 4)`
+
+- $JB=$ `r round(as.numeric(jb$statistic), 4)`
+
+- valor p $=$ `r round(jb$p.value, 4)`.
+
+**5. Decisión.** `r ifelse(jb$p.value < 0.05, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** Los errores del ARIMA$(2,2,0)$ son compatibles con una distribución normal: casi no están inclinados hacia ningún lado (asimetría `r round(asimetria, 2)`) y su curtosis (`r round(curtosis, 2)`) es parecida a la de una normal. Esto es coherente con el gráfico Q-Q que se muestra a continuación.
+
+#### QQ-PLOT
+
+```{r}
+# Crear datos para el gráfico Q-Q
+datos_qq1 <- data.frame(
+  Teoricos = qnorm(ppoints(length(residuos1))),
+  Observados = sort(residuos1)
+)
+
+# Crear el gráfico
+grafico_qq1 <- ggplot(datos_qq1, aes(
+  x = Teoricos,
+  y = Observados
+)) +
+  geom_point(color = "purple") +
+  geom_abline(
+    intercept = mean(residuos1),
+    slope = sd(residuos1),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  labs(
+    title = "Gráfico Q-Q de los residuos",
+    x = "Cuantiles teóricos",
+    y = "Cuantiles muestrales"
+  ) +
+  theme_minimal()
+
+grafico_qq1
+
+# Guardar el gráfico
+ggplot2::ggsave(
+  "../figs/serie-1-grafico-qq-residuos.png",
+  grafico_qq1,
+  width = 9,
+  height = 6,
+  dpi = 300
+)
+```
+
+El gráfico Q-Q muestra que la mayoría de los puntos se alinean con la línea de referencia, con ligeras desviaciones en los extremos. En conjunto, el gráfico respalda la normalidad de los errores, consistente con el resultado de la prueba de Jarque-Bera.
+
+La normalidad de los errores no es necesaria para obtener los pronósticos puntuales ni para evaluar la ausencia de autocorrelación. Sin embargo, sí es importante para la inferencia estadística y la construcción de intervalos de confianza y predicción, especialmente en muestras pequeñas. En este caso, la normalidad no presenta problemas importantes.
+
+### Sobreajuste
+
+```{r}
+sobreajuste1 <- sobreajuste(
+  g1_d2,
+  modelos_serie1[["ARIMA_2_2_0"]],
+  d = 2,
+  nombre = "ARIMA(2,2,0)"
+)
+
+tab_sob1 <- sobreajuste1$tabla
+knitr::kable(tab_sob1[, c("Modelo_ampliado", "Parametro_nuevo", "Estimacion",
+                          "Error_estandar", "Estadistico_t", "Grados_libertad",
+                          "Valor_critico", "Valor_p", "Decision")],
+             digits = 4, caption = "Ajuste con un coeficiente más")
+```
+
+#### Un coeficiente autorregresivo más: ARIMA(3,2,0)
+
+**1. Hipótesis.**
+
+$H_0:\phi_3=0$ vs $H_1:\phi_3\neq 0$.
+
+**2. Estadístico y distribución.**
+
+$t=\hat\phi_3/EE(\hat\phi_3)$,
+
+$t$ de Student con $N-M=$ `r tab_sob1$Grados_libertad[1]` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$|t|>$ `r round(tab_sob1$Valor_critico[1], 3)`.
+
+**4. Valor observado.**
+
+- $\hat\phi_3=$ `r round(tab_sob1$Estimacion[1], 4)`
+
+- $EE=$ `r round(tab_sob1$Error_estandar[1], 4)`
+
+- $t=$ `r round(tab_sob1$Estadistico_t[1], 3)`
+
+- valor p $=$ `r round(tab_sob1$Valor_p[1], 4)`.
+
+**5. Decisión.** `r ifelse(tab_sob1$Valor_p[1] < 0.05, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** Agregar un tercer término autorregresivo no mejora el modelo: el coeficiente nuevo no se distingue de cero. Esto indica que el ARIMA$(2,2,0)$ no estaba incompleto en la parte autorregresiva.
+
+#### Un coeficiente de promedio móvil más: ARIMA(2,2,1)
+
+**1. Hipótesis.**
+
+$H_0:\theta_1=0$ vs $H_1:\theta_1\neq 0$.
+
+**2. Estadístico y distribución.**
+
+$t=\hat\theta_1/EE(\hat\theta_1)$,
+
+$t$ de Student con `r tab_sob1$Grados_libertad[2]` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$|t|>$ `r round(tab_sob1$Valor_critico[2], 3)`.
+
+**4. Valor observado.**
+
+- $\hat\theta_1=$ `r round(-tab_sob1$Estimacion[2], 4)` (signo del curso; el paquete reporta $\text{ma}_1=$ `r round(tab_sob1$Estimacion[2], 4)`)
+
+- $EE=$ `r round(tab_sob1$Error_estandar[2], 4)`
+
+- $t=$ `r round(-tab_sob1$Estadistico_t[2], 3)` (signo del curso)
+
+- valor p $=$ `r round(tab_sob1$Valor_p[2], 4)`.
+
+**5. Decisión.** `r ifelse(tab_sob1$Valor_p[2] < 0.05, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** El término de promedio móvil agregado tampoco aporta. Como ninguna de las dos ampliaciones es significativa, no hay evidencia para ampliar el modelo y se mantiene el ARIMA$(2,2,0)$ como modelo elegido.
+
+### Ciclo completo
+
+El proceso de modelación comenzó con la evaluación del perfil de Box-Cox, cuyo parámetro estimado fue $\hat{\lambda}=0.99$. Dado que el único valor candidato dentro del intervalo de confianza del 95 % fue $\lambda=1$, se decidió conservar la serie en su escala original. Posteriormente, se aplicaron dos diferencias para alcanzar la estacionariedad, de acuerdo con los resultados de las pruebas correspondientes. La identificación mediante las funciones ACF, PACF y EACF permitió considerar tres modelos candidatos: ARIMA$(1,2,0)$, ARIMA$(2,2,0)$ y ARIMA$(2,2,1)$.
+
+Durante la estimación, los modelos se compararon mediante los criterios AIC y SBC, que coincidieron en seleccionar el ARIMA$(2,2,0)$, al presentar los valores más bajos. Además, sus dos coeficientes autorregresivos resultaron estadísticamente significativos y el último coeficiente AR superó la prueba $t$. Por su parte, el modelo ARIMA$(2,2,1)$ no presentó una mejora suficiente frente al modelo seleccionado, debido a que su coeficiente de media móvil no resultó significativo.
+
+En la etapa de validación, los residuos del ARIMA$(2,2,0)$ presentaron un comportamiento compatible con el de un ruido blanco. La prueba de Ljung-Box no encontró evidencia de autocorrelación conjunta en los rezagos evaluados. Asimismo, el gráfico Q-Q, la asimetría, la curtosis y la prueba de Jarque-Bera permitieron evaluar la normalidad de los residuos. Finalmente, el sobreajuste mediante los modelos ARIMA$(3,2,0)$ y ARIMA$(2,2,1)$ no evidenció que los términos adicionales aportaran mejoras significativas. Por tanto, se mantuvo el ARIMA$(2,2,0)$ como modelo final.
+
+
+# Serie 2
+
+## Contexto
+
+Mide el número de usuarios conectados simultáneamente al nodo central entre las 8:00 y las 10:00 p. m., promediado sobre los siete días de cada semana. El rasgo que pesa es la persistencia de los choques, junto con la distancia entre el nivel observado y el umbral de 2.200 usuarios. La tarjeta tarda seis semanas en entrar en servicio y la decisión considera ocho semanas hacia adelante, por lo que importa si un aumento semanal inusual se desvanece rápidamente o se mantiene en las semanas siguientes. Como la serie corresponde a un promedio semanal y no a un máximo, la comparación con el umbral se realiza sobre este promedio.
+
+
+## Diagnóstico inicial
+
+```{r}
+grafico_serie2_diag <- panel_diagnostico(
+  serie2,
+  nombre = "Usuarios simultáneos en hora pico",
+  nombre_x = "Fecha",
+  nombre_y = "Usuarios simultáneos"
+)
+
+grafico_serie2_diag
+
+ggplot2::ggsave(
+  "../figs/serie-2-diagnostico.png",
+  grafico_serie2_diag,
+  width = 9,
+  height = 6,
+  dpi = 300
+)
+```
+
+La serie 2 presenta una tendencia creciente, especialmente desde mediados de 2024, sin un patrón estacional definido. Además, no es estacionaria, pues su media cambia en el tiempo y la ACF presenta un decaimiento lento y persistente.
+
+## Escala y estabilización de la varianza
+
+### Gráficos temporales y Gráfico Log-Log en diferencias
+
+```{r}
+# SERIE 2
+diag2 <- diagnostico_varianza(serie2$y)
+
+# Serie 2
+grafico_serie2 <- graficos_serie(
+  serie2, diag2,
+  "Serie 2. Usuarios simultáneos en hora pico, promedio semanal",
+  "Usuarios simultáneos",
+  "usuarios"
+)
+
+grafico_serie2
+
+ggplot2::ggsave(
+  "../figs/serie-2-graficos.png",
+  grafico_serie2,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+```
+
+```{r}
+diag2$ic_pendiente
+```
+
+El gráfico de dispersión-nivel presenta una pendiente estimada de -1.587, con un intervalo de confianza del 95 % de [-3.8057; 0.6309], que contiene el cero. Por tanto, no hay evidencia de una relación significativa entre el nivel medio y la variabilidad de la serie. La transformación Box-Cox asociada es $\hat{\lambda}=2.587$, con un intervalo de confianza de [0.3691; 4.8057], que incluye $\lambda=1$. En consecuencia, no se considera necesaria una transformación de Box-Cox.
+
+Se utiliza la desviación estándar de la primera diferencia en lugar de la serie original para reducir el efecto de la tendencia sobre la medida de variabilidad y evaluar mejor los cambios en la dispersión local.
+
+
+### Perfil de log-verosimilitud y elección de $\lambda$
+
+
+```{r}
+## Perfil de log-verosimilitud y elección de lambda
+perfil2 <- perfil_lambda(
+  y = serie2$y,
+  orden = c(0, 1, 0),
+  tendencia = TRUE,
+  lambdas = seq(-2, 4, by = 0.01)
+)
+
+cat("Serie 2 - Perfil de Box-Cox\n")
+cat("Lambda estimado:", round(perfil2$lambda_hat, 2), "\n")
+cat(
+  "IC 95%:",
+  paste0("[", round(perfil2$ic[1], 2), "; ",
+         round(perfil2$ic[2], 2), "]"),
+  "\n"
+)
+```
+
+```{r}
+candidatos <- c(-1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5)
+
+cat(
+  "Serie 2 - Valores candidatos de lambda dentro del IC 95%:\n",
+  paste(
+    candidatos[
+      candidatos >= perfil2$ic[1] &
+      candidatos <= perfil2$ic[2]
+    ],
+    collapse = ", "
+  ),
+  "\n"
+)
+```
+
+```{r}
+grafico_perfil2 <- graficar_perfil(
+  perfil2,
+  "Serie 2. Perfil de Box-Cox"
+) +
+  geom_vline(
+    xintercept = perfil2$ic,
+    linetype = "dashed",
+    color = "turquoise3"
+  ) +
+  labs(caption = "Líneas discontinuas: extremos del IC del 95 %.")
+
+grafico_perfil2
+
+ggplot2::ggsave(
+  "../figs/serie-2-perfil-boxcox.png",
+  grafico_perfil2,
+  width = 9,
+  height = 6,
+  dpi = 300
+)
+```
+
+Para la serie 2 se calculó el perfil de log-verosimilitud de $\lambda$ de la familia de Box-Cox sobre la serie completa, incluyendo el jacobiano. La verosimilitud se calculó utilizando un modelo ARIMA$(0,1,0)$ con tendencia lineal, ya que este permite incorporar la diferenciación de la serie y su comportamiento tendencial sin incluir términos autorregresivos ni de media móvil.
+
+El máximo del perfil se obtuvo en $\hat{\lambda}=2.36$, con un intervalo de confianza del 95 % de $[1.11;\,3.57]$. Aunque dentro del intervalo también se encuentran valores redondeados como $1.5$, $2$ y $2.5$, se decidió utilizar $\lambda=2.36$, ya que corresponde directamente al valor que maximiza la log-verosimilitud. De esta manera, se conserva la transformación que proporciona el mejor ajuste según el criterio utilizado para construir el perfil, sin reemplazarla por un valor redondeado.
+
+Por tanto, para las etapas posteriores del análisis de la serie 2 se utilizará $\lambda=2.36$.
+
+### Transformación
+
+
+```{r}
+g2 <- boxcox_tr(serie2$y, lambda=2.36)
+```
+
+
+### Qué representan $g(Z_t)$ y su primera diferencia
+
+Para la serie 2, (Z_t) representa el número promedio semanal de usuarios conectados simultáneamente al nodo central entre las 8:00 y las 10:00 p. m. Como se seleccionó ($\lambda=2.36$), la transformación de Box-Cox es
+
+$$
+g(Z_t)=\frac{Z_t^{2.36}-1}{2.36}.
+$$
+
+Por tanto, $g(Z_t)$ representa el nivel de usuarios simultáneos en hora pico después de aplicar la transformación, expresado en una escala diferente a la original. La transformación permite trabajar con una escala más adecuada para el modelamiento, pero $g(Z_t)$ no se interpreta directamente como un número de usuarios.
+
+Su primera diferencia, $\nabla g(Z_t)=g(Z_t)-g(Z_{t-1})$, representa el cambio semanal del nivel transformado de usuarios simultáneos en hora pico. Por tanto, indica cómo cambia la demanda entre dos semanas consecutivas, aunque su magnitud no corresponde directamente a un número de usuarios debido a la transformación utilizada.
+
+## Orden de integración
+
+### Diagnóstico del orden de integración
+
+```{r}
+resumen_diferencias(g2)
+```
+
+```{r}
+grafico_acf2 <- graficar_acf(
+  serie2$y,
+  "ACF muestral de la Serie 2"
+)
+
+grafico_acf2
+
+ggplot2::ggsave(
+  "../figs/serie-2-acf.png",
+  grafico_acf2,
+  width = 9,
+  height = 6,
+  dpi = 300
+)
+```
+La serie transformada $g(Z_t)$ presenta alta persistencia, con $r_1=0.9915$ y una ACF que decrece lentamente, lo que indica no estacionariedad. Con una diferencia, la varianza disminuye considerablemente, de $1.86\times10^{13}$ a $7.83\times10^{10}$, y $r_1=0.5371$, reduciendo la persistencia.
+
+Aunque la segunda diferencia produce una varianza ligeramente menor, $7.26\times10^{10}$, presenta $r_1=-0.3403$ y un pico negativo en el primer rezago, lo que puede ser señal de sobrediferenciación. Por ello, se propone $d=1$, ya que la primera diferencia elimina gran parte de la persistencia sin introducir el comportamiento negativo observado al diferenciar nuevamente.
+
+
+### Dickey Fuller Aumentada
+
+Las pruebas se hacen en forma secuencial: primero sobre $g(Z_t)$ y, solo si no se rechaza la raíz unitaria, sobre $\nabla g(Z_t)$ (y después sobre $\nabla^2 g(Z_t)$ si hiciera falta).
+
+En todas se elige el número de rezagos $P$ con el criterio BIC, con máximo $P_{\max} = \lfloor 12\,(n/100)^{1/4} \rfloor$, donde $n$ es el número de observaciones de la serie que se prueba.
+
+Como $g(Z_t)$ muestra un comportamiento tendencial, la primera prueba incluye constante y tendencia.
+
+```{r}
+tabla_serie2 <- rbind(
+  adf_tabla(g2, "Serie 2", d = 0, tipo = "trend", criterio = "BIC"),
+  adf_tabla(g2, "Serie 2", d = 1, tipo = "drift", criterio = "BIC"),
+  adf_tabla(g2, "Serie 2", d = 2, tipo = "none", criterio = "BIC")
+)
+
+tabla_serie2 <- tabla_serie2[, -1]
+
+tabla_serie2
+```
+
+La tercera fila de la tabla ($d=2$) es solo informativa: la estrategia secuencial se detiene en la primera diferencia, porque allí se rechaza la raíz unitaria.
+
+```{r}
+# Una fila por prueba (N_adf() se define en la sección de la Serie 1)
+adf_s2_0 <- tabla_serie2[1, ]
+adf_s2_1 <- tabla_serie2[2, ]
+```
+
+#### Prueba 1: $g(Z_t)$, con constante y tendencia
+
+**1. Hipótesis.** Con la regresión
+
+$$\nabla g(Z_t)=\alpha+\beta t+\gamma\, g(Z_{t-1})+\sum_{i=1}^{P}\psi_i\,\nabla g(Z_{t-i})+a_t,$$
+
+$H_0:\gamma=0$ (hay raíz unitaria) frente a $H_1:\gamma<0$ (la serie es estacionaria alrededor de una recta).
+
+**2. Estadístico y distribución.**
+
+$$\tau_\tau=\hat\gamma/EE(\hat\gamma)$$
+
+Bajo $H_0$ sigue la distribución de Dickey y Fuller para la especificación con constante y tendencia (caso $\tau_\tau$), con valores críticos de MacKinnon (1996) para $N=$ `r N_adf(adf_s2_0)`. No es una $t$ de Student ni una normal, por lo que no tiene grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$$\tau_\tau < c_{0,05} =$$ `r round(adf_s2_0$Valor_critico, 2)`.
+
+**4. Valor observado.** Rezagos elegidos con BIC: $P=$ `r adf_s2_0$Rezagos` (de un máximo de `r adf_s2_0$p_max`). $\tau_\tau=$ `r round(adf_s2_0$Estadistico, 4)` y valor p $=$ `r ifelse(adf_s2_0$p_valor < 0.0001, "< 0,0001", round(adf_s2_0$p_valor, 4))`.
+
+**5. Decisión.** `r ifelse(adf_s2_0$Decision == "Rechaza H0", "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** No hay evidencia de que el nivel de usuarios simultáneos en hora pico (en la escala transformada) sea estable alrededor de una recta. En palabras sencillas: cuando una semana sorprende, la sorpresa no se borra con el tiempo y el nivel se queda en el nuevo lugar. Por eso no se quita una recta y se pasa a probar la primera diferencia.
+
+#### Prueba 2: $\nabla g(Z_t)$, con constante
+
+Se usa una especificación con constante y sin tendencia (`drift`), sin imponer de antemano que la media del cambio semanal sea cero; esa media se prueba aparte en la sección de la constante.
+
+**1. Hipótesis.** Con la regresión
+
+$$\nabla^2 g(Z_t)=\alpha+\gamma\,\nabla g(Z_{t-1})+\sum_{i=1}^{P}\psi_i\,\nabla^2 g(Z_{t-i})+a_t,$$
+
+$H_0:\gamma=0$ (la primera diferencia tiene raíz unitaria) frente a $H_1:\gamma<0$ (es estacionaria alrededor de una media constante).
+
+**2. Estadístico y distribución.**
+
+$$\tau_\mu=\hat\gamma/EE(\hat\gamma)$$
+
+Bajo $H_0$ sigue la distribución de Dickey y Fuller para la especificación con constante (caso $\tau_\mu$), con valores críticos de MacKinnon (1996) para $N=$ `r N_adf(adf_s2_1)`.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$$\tau_\mu < c_{0,05} =$$ `r round(adf_s2_1$Valor_critico, 2)`.
+
+**4. Valor observado.** $P=$ `r adf_s2_1$Rezagos` (BIC, máximo `r adf_s2_1$p_max`). `r ifelse(adf_s2_1$Rezagos == 0, "Con $P=0$ la prueba coincide con la de Dickey y Fuller sin aumentar. ", "")`$\tau_\mu=$ `r round(adf_s2_1$Estadistico, 4)` y valor p $=$ `r ifelse(adf_s2_1$p_valor < 0.0001, "< 0,0001", round(adf_s2_1$p_valor, 4))`.
+
+**5. Decisión.** `r ifelse(adf_s2_1$Decision == "Rechaza H0", "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** La primera diferencia ya es estable: los cambios semanales del nivel transformado de usuarios suelen mantenerse alrededor de un promedio y no crecen sin control. Como con una diferencia ya se logra que la serie sea estable, no es necesario aplicar una segunda, porque eso sería hacer más cambios de los necesarios. La secuencia de pruebas respalda $d=1$.
+
+### La decisión sobre el número de diferencias
+
+```{r}
+# Primeta diferencia
+g2_d1 <- diff(g2, differences = 1)
+
+# Crear data frame con los nombres esperados
+g2_d1_df <- data.frame(
+  fecha = seq_along(g2_d1),
+  y = as.numeric(g2_d1)
+)
+
+# Panel de diagnóstico
+grafico_diferencias2 <- panel_diagnostico(
+  g2_d1_df,
+  nombre = "Primera Diferencia de la serie 2",
+  nombre_x = "Fecha",
+  nombre_y = "Primera diferencia"
+)
+
+grafico_diferencias2
+
+ggplot2::ggsave(
+  "../figs/serie-2-primera-diferencia.png",
+  grafico_diferencias2,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+```
+La primera diferencia parece haber vuelto la serie estacionaria, ya que oscila alrededor de una media cercana a cero y no muestra una tendencia clara. Por tanto, se usará $d=1$ en todo el análisis posterior. Además, la serie en niveles no es estacionaria alrededor de una recta, por lo que no se considera necesario quitar una tendencia lineal.
+
+Con una diferencia, un choque puede tener un efecto permanente sobre el nivel de la serie, mientras que si se quitara únicamente una tendencia lineal, su efecto sería temporal.
+
+### Decisión sobre la constante $\theta$
+
+La media de la serie diferenciada $W_t=\nabla g(Z_t)$ se prueba con el error estándar que tiene en cuenta la autocorrelación (regla SW), usando $h=9$ rezagos.
+
+```{r}
+# PRUEBA DE LA MEDIA - SERIE 2
+prueba_media2 <- prueba_media(
+  x = g2_d1,
+  nombre = "Serie 2",
+  h = 9
+)
+
+knitr::kable(prueba_media2, digits = 5)
+```
+
+**1. Hipótesis.**
+
+$H_0:\theta_0=0$ vs $H_1:\theta_0\neq 0$
+
+donde $\theta_0$ es la media de $W_t$.
+
+**2. Estadístico y distribución.**
+
+$$t_{SW}=\frac{\bar W}{SW},\qquad SW=\sqrt{\frac{\hat\gamma_0}{n}\Big(1+2\sum_{j=1}^{h}r_j\Big)}.$$
+
+Bajo $H_0$ se aproxima a una normal estándar.
+
+**3. Región de rechazo al 5 %.**
+
+Se rechaza $H_0$ si $|t_{SW}|>1{,}96$ (la columna `Valor_critico` de la tabla usa 2, que es su valor aproximado).
+
+**4. Valor observado.**
+
+- $n=$ `r prueba_media2$n`, $\bar W=$ `r round(prueba_media2$Media, 2)`,
+
+- Factor $1+2\sum r_j=$ `r round(prueba_media2$Factor_SW, 3)`,
+
+- $SW=$ `r round(prueba_media2$EE_ajustado, 2)`
+
+- $t_{SW}=$ `r round(prueba_media2$Estadistico, 3)`
+
+- Valor p $=$ `r round(prueba_media2$Valor_p, 4)`.
+
+**5. Decisión.**
+
+`r ifelse(abs(prueba_media2$Estadistico) > 1.96, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura:** La media del cambio semanal, `r round(prueba_media2$Media, 2)`, está expresada en la escala transformada ($\lambda=2.36$) y no en usuarios; frente a su error estándar ajustado de `r round(prueba_media2$EE_ajustado, 2)`, no se distingue de cero. No hay evidencia de un aumento o una caída sistemática, semana a semana, del nivel transformado de usuarios simultáneos en hora pico, por lo que no se incluye la constante $\theta_0$ en el modelo.
+
+## Identificación
+
+### ACF y PACF
+
+```{r}
+grafico_acf_pacf2 <- acf_pacf_w(
+  g2_d1,
+  m = 20,
+  titulo = "W_t"
+)
+
+grafico_acf_pacf2
+
+ggplot2::ggsave(
+  "../figs/serie-2-acf-pacf-diferenciada.png",
+  grafico_acf_pacf2,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+```
+La ACF y PACF de $W_t$ se analizaron hasta el rezago $m=20$, ya que este número permite observar la persistencia de la serie y verificar si aparecen patrones adicionales o estacionales en rezagos más altos.
+
+La ACF presenta un decaimiento gradual, mientras que la PACF muestra un único pico significativo en el rezago 1. Este patrón es característico de un proceso AR(1), por lo que se propone como candidato el modelo $ARIMA(1,1,0)$.
+
+No se consideran órdenes AR mayores porque los rezagos posteriores al primero no son significativos en la PACF, ni modelos MA porque la ACF no presenta un corte claro. 
+
+### ESACF
+
+```{r}
+TSA::eacf(g2_d1)
+```
+La EACF complementa la identificación mediante la ACF y la PACF. En la tabla, las «o» representan valores no significativos y las «x» valores significativos. Se consideran como candidatos los modelos ARMA(1,1) y ARMA(1,2), ya que sus posiciones presentan zonas de «o» que forman patrones triangulares, lo que sugiere posibles órdenes autorregresivos y de media móvil. También se considera el modelo ARMA(1,0), respaldado por la identificación previa con la ACF y la PACF. 
+
+## Estimación y selección
+
+### Métodos de estimación
+
+#### AR(1)
+
+```{r}
+aj2_ar1 <- ajustar_modelo(
+  z = serie2$y,
+  orden = c(1, 1, 0),
+  lambda = 2.36,
+  constante = FALSE,
+  metodo = "ML"
+)
+```
+
+```{r}
+aj2_ar1$coeficientes
+```
+
+```{r}
+cat("Varianza estimada:", aj2_ar1$sigma2, "\n")
+```
+
+La estimación por máxima verosimilitud exacta del modelo ARIMA(1,1,0) para la Serie 2 arroja un coeficiente autorregresivo de $0.5439$, con error estándar de $0.0580$ e intervalo de confianza del 95 % $[0.4303;\,0.6575]$. Como el intervalo no contiene el cero, el coeficiente AR(1) es estadísticamente significativo.
+
+La varianza estimada de las innovaciones es $\hat{\sigma}^2=55\,652\,629\,380$.
+
+El modelo estimado es:
+$$
+(1-0.5439B)(1-B)g(Z_t)=a_t
+$$
+
+```{r}
+# Ajustes
+
+aj2_CSS_ar1 <- ajustar_modelo(
+  z = serie2$y,
+  orden = c(1, 1, 0),
+  lambda = 2.36,
+  constante = FALSE,
+  metodo = "CSS"
+)
+```
+
+```{r}
+# Tabla comparativa
+tabla_comparacion2_ar1 <- data.frame(
+  Parametro = aj2_ar1$coeficientes$parametro,
+  ML = aj2_ar1$coeficientes$estimacion,
+  CSS = aj2_CSS_ar1$coeficientes$estimacion,
+  EE_ML = aj2_ar1$coeficientes$EE,
+  EE_CSS = aj2_CSS_ar1$coeficientes$EE
+)
+
+tabla_comparacion2_ar1 <- rbind(
+  tabla_comparacion2_ar1,
+  data.frame(
+    Parametro = "Varianza",
+    ML = aj2_ar1$sigma2,
+    CSS = aj2_CSS_ar1$sigma2,
+    EE_ML = NA,
+    EE_CSS = NA
+  )
+)
+
+tabla_comparacion2_ar1
+```
+
+```{r}
+phi1_s2_ar1 <- aj2_ar1$modelo$coef["ar1"]
+raices2_ar1 <- polyroot(c(1, -phi1_s2_ar1))
+
+datos_raices2_ar1 <- data.frame(
+  Real = Re(raices2_ar1),
+  Imaginaria = Im(raices2_ar1)
+)
+
+theta2 <- seq(0, 2*pi, length.out = 300)
+
+circulo2 <- data.frame(
+  Real = cos(theta2),
+  Imaginaria = sin(theta2)
+)
+
+grafico_raices2_ar1 <- ggplot() +
+  geom_path(
+    data = circulo2,
+    aes(x = Real, y = Imaginaria),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_point(
+    data = datos_raices2_ar1,
+    aes(x = Real, y = Imaginaria),
+    color = "purple",
+    size = 3
+  ) +
+  geom_hline(yintercept = 0, color = "gray60") +
+  geom_vline(xintercept = 0, color = "gray60") +
+  coord_equal() +
+  labs(
+    title = "Raíz del polinomio autorregresivo",
+    subtitle = "Modelo ARIMA(1,1,0)",
+    x = "Parte real",
+    y = "Parte imaginaria"
+  ) +
+  theme_minimal()
+
+grafico_raices2_ar1
+
+ggplot2::ggsave(
+  "../figs/serie-2-raices-arima-1-1-0.png",
+  grafico_raices2_ar1,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+Para la Serie 2, las estimaciones por máxima verosimilitud exacta (ML) y condicional (CSS) son muy similares. El coeficiente autorregresivo pasa de $0.5439$ en ML a $0.5465$ en CSS, mientras que la varianza estimada cambia de $5.5653\times10^{10}$ a $5.5922\times10^{10}$. Estas diferencias son pequeñas.
+
+La similitud entre ambas estimaciones es consistente con el tamaño de la serie ($n=208$), pues las diferencias entre los métodos suelen reducirse al aumentar el número de observaciones. Además, la raíz del polinomio autorregresivo se encuentra por fuera del círculo unitario y bastante alejada de él, por lo que no se espera que su cercanía al límite de estacionariedad genere diferencias importantes entre las estimaciones. En conjunto, ambos métodos proporcionan resultados prácticamente iguales para el modelo seleccionado.
+
+#### ARMA(1,1)
+
+```{r}
+aj2_arma11 <- ajustar_modelo(
+  z = serie2$y,
+  orden = c(1, 1, 1),
+  lambda = 2.36,
+  constante = FALSE,
+  metodo = "ML"
+)
+```
+
+```{r}
+aj2_arma11$coeficientes
+```
+
+```{r}
+cat("Varianza estimada:", aj2_arma11$sigma2, "\n")
+```
+Para la Serie 2, la estimación por máxima verosimilitud exacta del modelo ARIMA(1,1,1) arroja un coeficiente autorregresivo de $0.7246$ y un coeficiente de media móvil de $-0.2625$. Sus intervalos de confianza del 95 % son $[0.5634;0.8859]$ y $[-0.4886;-0.0363]$, respectivamente. Como ninguno contiene el cero, ambos coeficientes son estadísticamente significativos. La varianza estimada de las innovaciones es $\hat{\sigma}^2=54\,434\,798\,424$.
+
+El modelo estimado es:
+$$
+(1-0.7246B)(1-B)g(Z_t)
+=(1+0.2625B)a_t.
+$$
+
+El signo positivo del término de media móvil se debe a que el paquete reporta el coeficiente estimado como $-0.2625$, mientras que la notación del curso utiliza $1-\theta_1B$. Por tanto, se cambia el signo al expresar el modelo en dicha notación.
+
+
+```{r}
+# Ajustes
+
+aj2_CSS_arma11 <- ajustar_modelo(
+  z = serie2$y,
+  orden = c(1, 1, 1),
+  lambda = 2.36,
+  constante = FALSE,
+  metodo = "CSS"
+)
+
+# Tabla comparativa
+tabla_comparacion2_arma11 <- data.frame(
+  Parametro = aj2_arma11$coeficientes$parametro,
+  ML = aj2_arma11$coeficientes$estimacion,
+  CSS = aj2_CSS_arma11$coeficientes$estimacion,
+  EE_ML = aj2_arma11$coeficientes$EE,
+  EE_CSS = aj2_CSS_arma11$coeficientes$EE
+)
+
+tabla_comparacion2_arma11 <- rbind(
+  tabla_comparacion2_arma11,
+  data.frame(
+    Parametro = "Varianza",
+    ML = aj2_arma11$sigma2,
+    CSS = aj2_CSS_arma11$sigma2,
+    EE_ML = NA,
+    EE_CSS = NA
+  )
+)
+
+tabla_comparacion2_arma11
+```
+
+```{r}
+phi1_s2_arma11 <- aj2_arma11$modelo$coef["ar1"]
+raices2_arma11 <- polyroot(c(1, -phi1_s2_arma11))
+
+datos_raices2_arma11 <- data.frame(
+  Real = Re(raices2_arma11),
+  Imaginaria = Im(raices2_arma11)
+)
+
+grafico_raices2_arma11 <- ggplot() +
+  geom_path(
+    data = circulo2,
+    aes(x = Real, y = Imaginaria),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_point(
+    data = datos_raices2_arma11,
+    aes(x = Real, y = Imaginaria),
+    color = "purple",
+    size = 3
+  ) +
+  geom_hline(yintercept = 0, color = "gray60") +
+  geom_vline(xintercept = 0, color = "gray60") +
+  coord_equal() +
+  labs(
+    title = "Raíz del polinomio autorregresivo",
+    subtitle = "Modelo ARIMA(1,1,1)",
+    x = "Parte real",
+    y = "Parte imaginaria"
+  ) +
+  theme_minimal()
+
+grafico_raices2_arma11
+
+ggplot2::ggsave(
+  "../figs/serie-2-raices-arima-1-1-1.png",
+  grafico_raices2_arma11,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+Las estimaciones por máxima verosimilitud exacta (ML) y condicional (CSS) son muy similares. El coeficiente autorregresivo pasa de $0.7246$ a $0.7280$, mientras que el coeficiente de media móvil cambia de $-0.2625$ a $-0.2636$. La varianza estimada también presenta una diferencia pequeña, pasando de $5.4435\times10^{10}$ a $5.4700\times10^{10}$.
+
+Esta similitud se relaciona con el tamaño de la serie ($n=208$), que permite obtener estimaciones cercanas entre ambos métodos. Además, las raíces se encuentran por fuera del círculo unitario, aunque no están muy alejadas de él. Esta cercanía moderada podría generar algunas diferencias entre las estimaciones; sin embargo, en este caso son pequeñas. En conjunto, ambos métodos proporcionan resultados prácticamente iguales para el modelo seleccionado.
+
+#### ARMA(1,2)
+
+```{r}
+aj2_arma12 <- ajustar_modelo(
+  z = serie2$y,
+  orden = c(1, 1, 2),
+  lambda = 2.36,
+  constante = FALSE,
+  metodo = "ML"
+)
+```
+
+```{r}
+aj2_arma12$coeficientes
+```
+
+```{r}
+cat("Varianza estimada:", aj2_arma12$sigma2, "\n")
+```
+Para el modelo ARIMA(1,1,2), la estimación por máxima verosimilitud exacta arroja un coeficiente autorregresivo de $0.7157$, con intervalo de confianza del 95 % $[0.4924;0.9389]$. El primer coeficiente de media móvil es $-0.2549$, con intervalo $[-0.5180;0.0083]$, mientras que el segundo es $0.0109$, con intervalo $[-0.1680;0.1898]$. Por tanto, el coeficiente AR(1) es estadísticamente significativo, pero los dos coeficientes MA no lo son, dado que sus intervalos contienen el cero.
+
+La varianza estimada de las innovaciones es $\hat{\sigma}^2=54\,430\,916\,223$.
+
+El modelo estimado es:
+$$
+(1-0.7157B)(1-B)g(Z_t)
+=
+(1+0.2549B-0.0109B^2)a_t.
+$$
+
+Los signos de los coeficientes MA se invirtieron respecto a los reportados por el paquete para expresarlos según la convención del curso.
+
+
+
+```{r}
+# Ajustes
+
+aj2_CSS_arma12 <- ajustar_modelo(
+  z = serie2$y,
+  orden = c(1, 1, 2),
+  lambda = 2.36,
+  constante = FALSE,
+  metodo = "CSS"
+)
+
+# Tabla comparativa
+tabla_comparacion2_arma12 <- data.frame(
+  Parametro = aj2_arma12$coeficientes$parametro,
+  ML = aj2_arma12$coeficientes$estimacion,
+  CSS = aj2_CSS_arma12$coeficientes$estimacion,
+  EE_ML = aj2_arma12$coeficientes$EE,
+  EE_CSS = aj2_CSS_arma12$coeficientes$EE
+)
+
+tabla_comparacion2_arma12 <- rbind(
+  tabla_comparacion2_arma12,
+  data.frame(
+    Parametro = "Varianza",
+    ML = aj2_arma12$sigma2,
+    CSS = aj2_CSS_arma12$sigma2,
+    EE_ML = NA,
+    EE_CSS = NA
+  )
+)
+
+tabla_comparacion2_arma12
+```
+
+```{r}
+phi1_s2_arma12 <- aj2_arma12$modelo$coef["ar1"]
+raices2_arma12 <- polyroot(c(1, -phi1_s2_arma12))
+
+datos_raices2_arma12 <- data.frame(
+  Real = Re(raices2_arma12),
+  Imaginaria = Im(raices2_arma12)
+)
+
+grafico_raices2_arma12 <- ggplot() +
+  geom_path(
+    data = circulo2,
+    aes(x = Real, y = Imaginaria),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_point(
+    data = datos_raices2_arma12,
+    aes(x = Real, y = Imaginaria),
+    color = "purple",
+    size = 3
+  ) +
+  geom_hline(yintercept = 0, color = "gray60") +
+  geom_vline(xintercept = 0, color = "gray60") +
+  coord_equal() +
+  labs(
+    title = "Raíz del polinomio autorregresivo",
+    subtitle = "Modelo ARIMA(1,1,2)",
+    x = "Parte real",
+    y = "Parte imaginaria"
+  ) +
+  theme_minimal()
+
+grafico_raices2_arma12
+
+ggplot2::ggsave(
+  "../figs/serie-2-raices-arima-1-1-2.png",
+  grafico_raices2_arma12,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+Las estimaciones por máxima verosimilitud exacta (ML) y condicional (CSS) son muy similares. El coeficiente AR(1) pasa de $0.7157$ a $0.7195$, mientras que los coeficientes MA(1) y MA(2) cambian de $-0.2549$ a $-0.2564$ y de $0.0109$ a $0.0104$, respectivamente. La varianza estimada también presenta una diferencia pequeña, pasando de $5.4431\times10^{10}$ a $5.4696\times10^{10}$.
+
+Esta similitud se relaciona con el tamaño de la serie ($n=208$), que permite obtener estimaciones cercanas entre ambos métodos. Además, las raíces se encuentran por fuera del círculo unitario, condición compatible con la invertibilidad y estacionariedad correspondientes. Aunque su cercanía al círculo puede influir en las diferencias entre las estimaciones, en este caso los resultados son muy próximos. En conjunto, ambos métodos proporcionan estimaciones prácticamente iguales para el modelo seleccionado.
+
+### Criterios de Información
+
+```{r}
+modelos_serie2 <- list(
+  ARIMA_1_1_0 = aj2_ar1$modelo,
+  ARIMA_1_1_1 = aj2_arma11$modelo,
+  ARIMA_1_1_2 = aj2_arma12$modelo
+)
+```
+
+```{r}
+tabla_criterios2 <- criterios(modelos_serie2)
+
+tabla_criterios2
+```
+
+La comparación de los modelos muestra que los criterios de información no coinciden en su selección. El AIC favorece al ARIMA(1,1,1), con un valor de 5097.373, mientras que el SBC selecciona al ARIMA(1,1,0), con un valor de 5103.259. Además, las diferencias entre los criterios son menores que 2, por lo que no hay evidencia suficiente para descartar alguno de los dos modelos. Por esta razón, se revisarán los residuos de ambos para evaluar su comportamiento y determinar cuál ofrece un ajuste más adecuado a los datos.
+
+### Selección Automática como contraste
+
+```{r}
+auto_serie2 <- auto.arima(
+  g2,
+  seasonal = FALSE,
+  d = 1,
+  max.d = 2,
+  ic = "aicc",
+  stepwise = FALSE,
+  approximation = FALSE,
+  allowmean = TRUE,
+  allowdrift = FALSE
+)
+
+summary(auto_serie2)
+```
+La selección automática mediante auto.arima() propone un modelo ARIMA(1,1,1) para la Serie 2, con coeficientes estimados $\hat{\phi}_1=0.7247$ y $\hat{\theta}_1=-0.2625$, y varianza estimada de $5.497\times10^{10}$.
+
+Para realizar la búsqueda se utilizaron los argumentos seasonal = FALSE, d = 1, stepwise = FALSE, approximation = FALSE, ic = "aicc", allowmean = TRUE y allowdrift = FALSE. Como se fijó $d=1$, la función no realizó una prueba para determinar el número de diferencias, sino que mantuvo la primera diferencia establecida previamente. La búsqueda de los órdenes autorregresivos y de media móvil se realizó utilizando el AICc.
+
+El resultado coincide con el modelo ARIMA(1,1,1) identificado previamente y favorecido por el AIC. Sin embargo, el SBC favorecía al ARIMA(1,1,0). Por tanto, la selección automática respalda el ARIMA(1,1,1), aunque se mantiene la comparación de ambos modelos mediante el análisis de sus residuos antes de tomar la decisión final.
+
+## Validación del modelo AR(1)
+
+### Raíces
+
+```{r}
+tabla_raices2 <- raices_modelo(
+  modelos_serie2[["ARIMA_1_1_0"]],
+  nombre = "ARIMA(1,1,0)"
+)
+
+tabla_raices2
+```
+
+```{r}
+raices_phi2 <- tabla_raices2$Raiz[
+  tabla_raices2$Parte == "AR" &
+  !is.na(tabla_raices2$Raiz)
+]
+
+datos_raices_val2 <- data.frame(
+  Real = Re(raices_phi2),
+  Imaginaria = Im(raices_phi2)
+)
+
+grafico_raices_completo2 <- ggplot() +
+  geom_path(
+    data = circulo2,
+    aes(x = Real, y = Imaginaria),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_point(
+    data = datos_raices_val2,
+    aes(x = Real, y = Imaginaria),
+    color = "purple",
+    size = 3
+  ) +
+  geom_hline(yintercept = 0, color = "gray60") +
+  geom_vline(xintercept = 0, color = "gray60") +
+  coord_equal(
+    xlim = c(-2, 2),
+    ylim = c(-2, 2)
+  ) +
+  labs(
+    title = "Raíces del polinomio autorregresivo",
+    subtitle = "Modelo ARIMA(1,1,0)",
+    x = "Parte real",
+    y = "Parte imaginaria"
+  ) +
+  theme_minimal()
+
+grafico_raices_completo2
+
+ggplot2::ggsave(
+  "../figs/serie-2-raices-arima-1-1-0-completo.png",
+  grafico_raices_completo2,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+Para el ARIMA(1,1,0) de la Serie 2, la raíz del polinomio autorregresivo es $1.83869$, con módulo $1.83869$. Al estar fuera del círculo unitario y alejada de 1, cumple la condición de estacionariedad de la parte AR y no evidencia una raíz cercana a 1 asociada con una diferencia faltante.
+
+El modelo no tiene parte MA, por lo que no existen raíces de $\hat{\theta}(B)$ que analizar. En consecuencia, no se presentan problemas de invertibilidad ni factores comunes entre las partes AR y MA.
+
+
+### Prueba t
+
+Se prueba el único coeficiente del modelo ARIMA$(1,1,0)$, que es el último de la parte autorregresiva, $\phi_1$. El modelo no tiene parte de promedio móvil.
+
+```{r}
+modelo2 <- modelos_serie2[["ARIMA_1_1_0"]]
+
+# Estimación y error estándar del último coeficiente AR
+estimacion2 <- coef(modelo2)["ar1"]
+ee2 <- sqrt(diag(modelo2$var.coef))["ar1"]
+
+# Grados de libertad
+gl2 <- length(residuals(modelo2)) - length(coef(modelo2))
+
+# Estadístico y valor p
+t_obs2 <- as.numeric(estimacion2 / ee2)
+p_valor2 <- 2 * pt(-abs(t_obs2), df = gl2)
+
+# Valor crítico
+t_critico2 <- qt(0.975, df = gl2)
+
+data.frame(
+  Parametro = "ar1",
+  Estimacion = as.numeric(estimacion2),
+  Error_Estandar = as.numeric(ee2),
+  Grados_libertad = gl2,
+  Estadistico_t = t_obs2,
+  Valor_critico = t_critico2,
+  Valor_p = p_valor2
+)
+```
+
+**1. Hipótesis.**
+
+$H_0:\phi_1=0$ vs $H_1:\phi_1\neq 0$
+
+(único coeficiente, y último de la parte autorregresiva).
+
+**2. Estadístico y distribución.**
+
+$t=\hat\phi_1/EE(\hat\phi_1)$,
+
+que bajo $H_0$ se compara con una $t$ de Student con $N-M=$ `r gl2` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$|t|>$ `r round(t_critico2, 3)` (cuantil 0,975 de la $t$ con `r gl2` grados de libertad).
+
+**4. Valor observado.**
+
+- $\hat\phi_1=$ `r round(as.numeric(estimacion2), 4)`
+
+- $EE=$ `r round(as.numeric(ee2), 4)`
+
+- $t=$ `r round(t_obs2, 3)`
+
+- valor p $=$ `r ifelse(p_valor2 < 0.0001, "< 0,0001", round(p_valor2, 4))`.
+
+**5. Decisión.** `r ifelse(abs(t_obs2) > t_critico2, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura:** El coeficiente autorregresivo es distinto de cero con mucha claridad, por lo que este término aporta información al modelo. Su signo positivo indica que un cambio semanal alto del nivel transformado tiende a ir seguido de otro cambio alto en la semana siguiente.
+
+#### Matriz de correlaciones
+
+```{r}
+matriz_cor2 <- cov2cor(modelo2$var.coef)
+
+datos_cor2 <- as.data.frame(as.table(matriz_cor2))
+
+names(datos_cor2) <- c("Parametro1", "Parametro2", "Correlacion")
+
+grafico_cor2 <- ggplot(datos_cor2, aes(
+  x = Parametro1, y = Parametro2,
+  fill = Correlacion
+)) +
+  geom_tile(color = "white", linewidth = 1) +
+  geom_text(
+    aes(label = round(Correlacion, 3)),
+    color = "black",
+    size = 4
+  ) +
+  scale_fill_gradient2(
+    low = "#D1C4E9",
+    mid = "#9575CD",
+    high = "#4A148C",
+    midpoint = 0,
+    limits = c(-1, 1)
+  ) +
+  labs(
+    title = "Matriz de correlaciones de los estimadores",
+    subtitle = "Modelo ARIMA(1,1,0)",
+    x = NULL,
+    y = NULL,
+    fill = "Correlación"
+  ) +
+  coord_equal() +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.text = element_text(color = "black")
+  )
+
+grafico_cor2
+
+ggplot2::ggsave(
+  "../figs/serie-2-matriz-correlaciones.png",
+  grafico_cor2,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+En el modelo ARIMA(1,1,0) solo se estima un coeficiente, correspondiente al término AR(1). Al existir un único estimador, no es posible evaluar correlaciones entre diferentes parámetros ni identificar redundancia entre ellos. La prueba (t), por su parte, muestra que el coeficiente AR(1) es altamente significativo, por lo que este término aporta información relevante al modelo.
+
+
+### Residuos en el tiempo
+
+```{r}
+residuos2 <- as.numeric(
+  residuals(modelos_serie2[["ARIMA_1_1_0"]])
+)
+
+datos_residuos2 <- data.frame(
+  fecha = seq_along(residuos2),
+  y = residuos2
+)
+
+grafico_residuos2 <- panel_diagnostico(
+  datos_residuos2,
+  nombre = "Residuos ARIMA(1,1,0)",
+  nombre_x = "Tiempo",
+  nombre_y = "Residuo"
+)
+
+grafico_residuos2
+
+ggplot2::ggsave(
+  "../figs/serie-2-diagnostico-residuos.png",
+  grafico_residuos2,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+```
+Los residuos oscilan alrededor de cero y muestran variabilidad irregular. La ACF y la PACF no presentan autocorrelaciones importantes, salvo un ligero pico en el rezago 12. En general, los residuos muestran un comportamiento adecuado y el modelo captura gran parte de la dinámica de la serie.
+
+### Ljung Box
+
+Se evalúan los rezagos $m=12,\,24,\,36$ semanas, que equivalen aproximadamente a 3, 6 y 8 meses. Los tres son menores que una cuarta parte del número de residuos ($\approx 52$), de modo que la prueba es confiable, y permiten mirar el comportamiento a corto, mediano y largo plazo.
+
+```{r}
+tabla_ljung2 <- ljung_box(
+  modelos_serie2[["ARIMA_1_1_0"]],
+  nombre = "ARIMA(1,1,0)",
+  m = c(12, 24, 36)
+)
+
+tabla_ljung2
+```
+
+**1. Hipótesis.**
+
+$H_0:\rho_1(a)=\dots=\rho_m(a)=0$ vs $H_1$: al menos una $\rho_j(a)\neq 0$.
+
+**2. Estadístico y distribución.**
+
+$$Q(m)=n(n+2)\sum_{j=1}^{m}\frac{\hat\rho_j(a)^2}{n-j}\;\overset{a}{\sim}\;\chi^2_{m-p-q}$$
+
+con $p+q=1$ para el ARIMA$(1,1,0)$, así que los grados de libertad son $m-1$.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$Q(m)>\chi^2_{0,95;\,m-1}$ (columna `Valor_critico` de la tabla).
+
+**4. Valores observados.**
+
+- Para $m=12$: $Q=$ `r round(tabla_ljung2$Estadistico_Q[1], 2)`, `r tabla_ljung2$Grados_libertad[1]` gl, valor crítico `r round(tabla_ljung2$Valor_critico[1], 2)`, valor p `r round(tabla_ljung2$Valor_p[1], 3)`.
+
+- Para $m=24$: $Q=$ `r round(tabla_ljung2$Estadistico_Q[2], 2)`, `r tabla_ljung2$Grados_libertad[2]` gl, valor crítico `r round(tabla_ljung2$Valor_critico[2], 2)`, valor p `r round(tabla_ljung2$Valor_p[2], 3)`.
+
+- Para $m=36$: $Q=$ `r round(tabla_ljung2$Estadistico_Q[3], 2)`, `r tabla_ljung2$Grados_libertad[3]` gl, valor crítico `r round(tabla_ljung2$Valor_critico[3], 2)`, valor p `r round(tabla_ljung2$Valor_p[3], 3)`.
+
+**5. Decisión.** `r ifelse(all(tabla_ljung2$Valor_p > 0.05), "No se rechaza", "Se rechaza")` $H_0$ en los tres valores de $m$.
+
+**6. Lectura.** No se encuentra evidencia de autocorrelación conjunta en los errores en ninguno de los tres horizontes, por lo que se comportan como ruido blanco y el ARIMA$(1,1,0)$ captura la dependencia temporal que la prueba puede detectar. Esto no significa que los errores sean completamente independientes, sino que la prueba no encontró problemas.
+
+### Normalidad
+
+#### Asimetría y Curtosis
+
+```{r}
+asimetria2 <- moments::skewness(residuos2)
+curtosis2 <- moments::kurtosis(residuos2)
+
+cat("Asimetría:", asimetria2, "\n")
+cat("Curtosis:", curtosis2, "\n")
+```
+Los errores presentan una asimetría de 0.0364, muy cercana a cero, lo que indica una distribución aproximadamente simétrica. La curtosis es 3.0701, cercana al valor 3 de una distribución normal, por lo que los errores presentan una forma aproximadamente normal.
+
+#### Jarque Bera
+
+```{r}
+jb2 <- jarque.bera.test(residuos2)
+
+cat(
+  "Prueba de Jarque-Bera\n",
+  "Estadístico:", round(as.numeric(jb2$statistic), 4), "\n",
+  "Grados de libertad:", as.numeric(jb2$parameter), "\n",
+  "Valor p:", round(jb2$p.value, 4), "\n"
+)
+```
+
+**1. Hipótesis.**
+
+$H_0:S=0$ y $K=3$ (errores normales)
+
+$H_1:S\neq 0$ o $K\neq 3$,
+
+con $S$ la asimetría y $K$ la curtosis.
+
+**2. Estadístico y distribución.**
+
+$$JB=\frac{n}{6}\Big[S^2+\frac{(K-3)^2}{4}\Big]\;\overset{a}{\sim}\;\chi^2_2.$$
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$JB>\chi^2_{0,95;\,2}=$ `r round(qchisq(0.95, 2), 4)`.
+
+**4. Valor observado.**
+
+- $S=$ `r round(asimetria2, 4)`
+
+- $K=$ `r round(curtosis2, 4)`
+
+- $JB=$ `r round(as.numeric(jb2$statistic), 4)`
+
+- valor p $=$ `r round(jb2$p.value, 4)`.
+
+**5. Decisión.** `r ifelse(jb2$p.value < 0.05, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** Los errores del ARIMA$(1,1,0)$ son compatibles con una distribución normal: su asimetría (`r round(asimetria2, 2)`) está muy cerca de cero y su curtosis (`r round(curtosis2, 2)`) es casi la de una normal. Esto es coherente con el gráfico Q-Q que se muestra a continuación.
+
+#### QQ-PLOT
+
+```{r}
+datos_qq2 <- data.frame(
+  Teoricos = qnorm(ppoints(length(residuos2))),
+  Observados = sort(residuos2)
+)
+
+grafico_qq2 <- ggplot(datos_qq2, aes(
+  x = Teoricos,
+  y = Observados
+)) +
+  geom_point(color = "purple") +
+  geom_abline(
+    intercept = mean(residuos2),
+    slope = sd(residuos2),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  labs(
+    title = "Gráfico Q-Q de los residuos",
+    x = "Cuantiles teóricos",
+    y = "Cuantiles muestrales"
+  ) +
+  theme_minimal()
+
+grafico_qq2
+
+ggplot2::ggsave(
+  "../figs/serie-2-grafico-qq-residuos.png",
+  grafico_qq2,
+  width = 9,
+  height = 6,
+  dpi = 300
+)
+```
+En el gráfico Q-Q, los residuos siguen de cerca la línea diagonal en la zona central y presentan ligeras desviaciones en las colas. Esto concuerda con la asimetría cercana a cero, la curtosis cercana a 3 y la prueba de Jarque-Bera, por lo que no se observan desviaciones importantes de la normalidad.
+
+La normalidad de los errores es importante para la validez de los intervalos de confianza, pruebas de significancia y predicción probabilística. Sin embargo, no es necesaria para que las estimaciones del modelo sean válidas ni para que el modelo capture correctamente la dependencia temporal.
+
+### Sobreajuste
+
+```{r}
+# Serie diferenciada una vez (d = 1)
+g2_d1 <- diff(g2, differences = 1)
+
+sobreajuste2 <- sobreajuste(
+  g2_d1,
+  modelos_serie2[["ARIMA_1_1_0"]],
+  d = 1,
+  nombre = "ARIMA(1,1,0)"
+)
+
+tab_sob2 <- sobreajuste2$tabla
+knitr::kable(tab_sob2[, c("Modelo_ampliado", "Parametro_nuevo", "Estimacion",
+                          "Error_estandar", "Estadistico_t", "Grados_libertad",
+                          "Valor_critico", "Valor_p", "Decision")],
+             digits = 4, caption = "Ajuste con un coeficiente más")
+```
+
+#### Un coeficiente autorregresivo más: ARIMA(2,1,0)
+
+**1. Hipótesis.**
+
+$H_0:\phi_2=0$ vs $H_1:\phi_2\neq 0$.
+
+**2. Estadístico y distribución.**
+
+$t=\hat\phi_2/EE(\hat\phi_2)$,
+
+$t$ de Student con $N-M=$ `r tab_sob2$Grados_libertad[1]` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$|t|>$ `r round(tab_sob2$Valor_critico[1], 3)`.
+
+**4. Valor observado.**
+
+- $\hat\phi_2=$ `r round(tab_sob2$Estimacion[1], 4)`
+
+- $EE=$ `r round(tab_sob2$Error_estandar[1], 4)`
+
+- $t=$ `r round(tab_sob2$Estadistico_t[1], 3)`
+
+- valor p $=$ `r round(tab_sob2$Valor_p[1], 4)`.
+
+**5. Decisión.** `r ifelse(tab_sob2$Valor_p[1] < 0.05, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** El segundo coeficiente autorregresivo es significativo, aunque por un margen estrecho: agregarlo aporta información que el ARIMA$(1,1,0)$ no recoge. Esto indica que el modelo podría estar incompleto en la parte autorregresiva.
+
+#### Un coeficiente de promedio móvil más: ARIMA(1,1,1)
+
+**1. Hipótesis.**
+
+$H_0:\theta_1=0$ vs $H_1:\theta_1\neq 0$.
+
+**2. Estadístico y distribución.**
+
+$t=\hat\theta_1/EE(\hat\theta_1)$,
+
+$t$ de Student con `r tab_sob2$Grados_libertad[2]` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$|t|>$ `r round(tab_sob2$Valor_critico[2], 3)`.
+
+**4. Valor observado.**
+
+- $\hat\theta_1=$ `r round(-tab_sob2$Estimacion[2], 4)` (signo del curso; el paquete reporta $\text{ma}_1=$ `r round(tab_sob2$Estimacion[2], 4)`)
+
+- $EE=$ `r round(tab_sob2$Error_estandar[2], 4)`
+
+- $t=$ `r round(-tab_sob2$Estadistico_t[2], 3)` (signo del curso)
+
+- valor p $=$ `r round(tab_sob2$Valor_p[2], 4)`.
+
+**5. Decisión.** `r ifelse(tab_sob2$Valor_p[2] < 0.05, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** El término de promedio móvil agregado también es significativo, igualmente por un margen estrecho. Por tanto, ambas ampliaciones aportan información adicional al ARIMA$(1,1,0)$, aunque esto no determina aún el modelo final.
+
+## Validación del modelo ARMA(1,1)
+
+### Raíces
+
+```{r}
+tabla_raices2_11 <- raices_modelo(
+  modelos_serie2[["ARIMA_1_1_1"]],
+  nombre = "ARIMA(1,1,1)"
+)
+
+tabla_raices2_11
+```
+
+```{r}
+raices_todas2_11 <- tabla_raices2_11[
+  tabla_raices2_11$Parte %in% c("AR", "MA") &
+  !is.na(tabla_raices2_11$Raiz), ]
+
+datos_raices_val2_11 <- data.frame(
+  Real = Re(raices_todas2_11$Raiz),
+  Imaginaria = Im(raices_todas2_11$Raiz),
+  Parte = raices_todas2_11$Parte
+)
+
+grafico_raices_completo2_11 <- ggplot() +
+  geom_path(
+    data = circulo2,
+    aes(x = Real, y = Imaginaria),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_point(
+    data = datos_raices_val2_11,
+    aes(x = Real, y = Imaginaria, shape = Parte, color = Parte),
+    size = 3
+  ) +
+  scale_color_manual(values = c(AR = "purple", MA = "darkorange")) +
+  geom_hline(yintercept = 0, color = "gray60") +
+  geom_vline(xintercept = 0, color = "gray60") +
+  coord_equal(
+    xlim = c(-1.4, 1.4),
+    ylim = c(-1.4, 1.4)
+  ) +
+  labs(
+    title = "Raíces de los polinomios autorregresivo y de medias móviles",
+    subtitle = "Modelo ARIMA(1,1,1)",
+    x = "Parte real",
+    y = "Parte imaginaria"
+  ) +
+  theme_minimal()
+
+grafico_raices_completo2_11
+
+ggplot2::ggsave(
+  "../figs/serie-2-raices-arima-1-1-1-completo.png",
+  grafico_raices_completo2_11,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+Para el ARIMA(1,1,1), la raíz AR es 1.3800 y la raíz MA es 3.8099. Ambas están fuera del círculo unitario, por lo que se cumplen las condiciones de estacionariedad e invertibilidad. Además, ninguna está cerca de 1, por lo que no hay evidencia de una diferencia faltante o de una diferencia de más. Tampoco se observan factores comunes entre las partes AR y MA.
+
+
+### Prueba t
+
+Se prueba el último coeficiente de cada parte del ARIMA$(1,1,1)$: $\phi_1$ en la parte autorregresiva y $\theta_1$ en la de promedio móvil.
+
+```{r}
+modelo2_11 <- modelos_serie2[["ARIMA_1_1_1"]]
+
+# Grados de libertad (comunes a las dos pruebas)
+gl2_11 <- length(residuals(modelo2_11)) - length(coef(modelo2_11))
+t_critico2_11 <- qt(0.975, df = gl2_11)
+
+prueba_t_coef <- function(nombre_coef) {
+  estimacion <- coef(modelo2_11)[nombre_coef]
+  ee <- sqrt(diag(modelo2_11$var.coef))[nombre_coef]
+  t_obs <- estimacion / ee
+  p_valor <- 2 * pt(-abs(t_obs), df = gl2_11)
+  data.frame(
+    Coeficiente = nombre_coef,
+    Estimacion = as.numeric(estimacion),
+    EE = as.numeric(ee),
+    t = as.numeric(t_obs),
+    gl = gl2_11,
+    Valor_critico = t_critico2_11,
+    Valor_p = as.numeric(p_valor)
+  )
+}
+
+tabla_t2_11 <- rbind(
+  prueba_t_coef("ar1"),
+  prueba_t_coef("ma1")
+)
+
+tabla_t2_11
+```
+
+#### Coeficiente autorregresivo $\phi_1$
+
+**1. Hipótesis.**
+
+$H_0:\phi_1=0$ vs $H_1:\phi_1\neq 0$.
+
+**2. Estadístico y distribución.**
+
+$t=\hat\phi_1/EE(\hat\phi_1)$,
+
+que bajo $H_0$ se compara con una $t$ de Student con $N-M=$ `r tabla_t2_11$gl[1]` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$|t|>$ `r round(tabla_t2_11$Valor_critico[1], 3)` (cuantil 0,975 de la $t$ con `r tabla_t2_11$gl[1]` grados de libertad).
+
+**4. Valor observado.**
+
+- $\hat\phi_1=$ `r round(tabla_t2_11$Estimacion[1], 4)`
+
+- $EE=$ `r round(tabla_t2_11$EE[1], 4)`
+
+- $t=$ `r round(tabla_t2_11$t[1], 3)`
+
+- valor p $=$ `r ifelse(tabla_t2_11$Valor_p[1] < 0.0001, "< 0,0001", round(tabla_t2_11$Valor_p[1], 4))`.
+
+**5. Decisión.** `r ifelse(abs(tabla_t2_11$t[1]) > tabla_t2_11$Valor_critico[1], "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** La parte autorregresiva es significativa: el cambio semanal del nivel transformado de usuarios depende del cambio de la semana anterior, y ese término aporta información al modelo.
+
+#### Coeficiente de promedio móvil $\theta_1$
+
+**1. Hipótesis.**
+
+$H_0:\theta_1=0$ vs $H_1:\theta_1\neq 0$
+
+(último, y único, coeficiente de la parte de promedio móvil).
+
+**2. Estadístico y distribución.**
+
+$t=\hat\theta_1/EE(\hat\theta_1)$,
+
+que bajo $H_0$ se compara con una $t$ de Student con $N-M=$ `r tabla_t2_11$gl[2]` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$|t|>$ `r round(tabla_t2_11$Valor_critico[2], 3)`.
+
+**4. Valor observado.**
+
+- $\hat\theta_1=$ `r round(-tabla_t2_11$Estimacion[2], 4)` (en el signo del curso; el paquete reporta $\text{ma}_1=$ `r round(tabla_t2_11$Estimacion[2], 4)`)
+
+- $EE=$ `r round(tabla_t2_11$EE[2], 4)`
+
+- $t=$ `r round(-tabla_t2_11$t[2], 3)` (en el signo del curso)
+
+- valor p $=$ `r ifelse(tabla_t2_11$Valor_p[2] < 0.0001, "< 0,0001", round(tabla_t2_11$Valor_p[2], 4))`.
+
+**5. Decisión.** `r ifelse(abs(tabla_t2_11$t[2]) > tabla_t2_11$Valor_critico[2], "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** El coeficiente de promedio móvil también es significativo, por lo que ambas partes del modelo aportan información. El cambio de signo entre $\text{ma}_1$ y $\hat\theta_1$ viene de la convención del curso ($1-\theta_1B$); lo que se compara con el valor crítico es el valor absoluto.
+
+#### Matriz de correlaciones
+
+```{r}
+matriz_cor2_11 <- cov2cor(modelo2_11$var.coef)
+
+datos_cor2_11 <- as.data.frame(as.table(matriz_cor2_11))
+
+names(datos_cor2_11) <- c("Parametro1", "Parametro2", "Correlacion")
+
+grafico_cor2_11 <- ggplot(datos_cor2_11, aes(
+  x = Parametro1, y = Parametro2,
+  fill = Correlacion
+)) +
+  geom_tile(color = "white", linewidth = 1) +
+  geom_text(
+    aes(label = round(Correlacion, 3)),
+    color = "black",
+    size = 4
+  ) +
+  scale_fill_gradient2(
+    low = "#D1C4E9",
+    mid = "#9575CD",
+    high = "#4A148C",
+    midpoint = 0,
+    limits = c(-1, 1)
+  ) +
+  labs(
+    title = "Matriz de correlaciones de los estimadores",
+    subtitle = "Modelo ARIMA(1,1,1)",
+    x = NULL,
+    y = NULL,
+    fill = "Correlación"
+  ) +
+  coord_equal() +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.text = element_text(color = "black")
+  )
+
+grafico_cor2_11
+
+ggplot2::ggsave(
+  "../figs/serie-2-matriz-correlaciones-arima-1-1-1.png",
+  grafico_cor2_11,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+La correlación entre los estimadores AR(1) y MA(1) es $-0.817$, lo que indica una relación negativa fuerte. Esto sugiere una posible redundancia entre ambos parámetros, ya que parte de la información que explica uno puede estar relacionada con la del otro.
+
+### Residuos en el tiempo
+
+```{r}
+residuos2_11 <- as.numeric(
+  residuals(modelos_serie2[["ARIMA_1_1_1"]])
+)
+
+datos_residuos2_11 <- data.frame(
+  fecha = seq_along(residuos2_11),
+  y = residuos2_11
+)
+
+grafico_residuos2_11 <- panel_diagnostico(
+  datos_residuos2_11,
+  nombre = "Residuos ARIMA(1,1,1)",
+  nombre_x = "Tiempo",
+  nombre_y = "Residuo"
+)
+
+grafico_residuos2_11
+
+ggplot2::ggsave(
+  "../figs/serie-2-diagnostico-residuos-arima-1-1-1.png",
+  grafico_residuos2_11,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+```
+Los residuos del ARIMA(1,1,1) fluctúan alrededor de cero, sin tendencia visible. La ACF y la PACF muestran la mayoría de los rezagos dentro de las bandas de confianza.
+
+### Ljung Box
+
+Se evalúan los mismos rezagos que para el ARIMA$(1,1,0)$, $m=12,\,24,\,36$ semanas (aproximadamente 3, 6 y 8 meses), todos menores que una cuarta parte del número de residuos.
+
+```{r}
+tabla_ljung2_11 <- ljung_box(
+  modelos_serie2[["ARIMA_1_1_1"]],
+  nombre = "ARIMA(1,1,1)",
+  m = c(12, 24, 36)
+)
+
+tabla_ljung2_11
+```
+
+**1. Hipótesis.**
+
+$H_0:\rho_1(a)=\dots=\rho_m(a)=0$ vs $H_1$: al menos una $\rho_j(a)\neq 0$.
+
+**2. Estadístico y distribución.**
+
+$$Q(m)=n(n+2)\sum_{j=1}^{m}\frac{\hat\rho_j(a)^2}{n-j}\;\overset{a}{\sim}\;\chi^2_{m-p-q}$$
+
+con $p+q=2$ para el ARIMA$(1,1,1)$, así que los grados de libertad son $m-2$.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$Q(m)>\chi^2_{0,95;\,m-2}$ (columna `Valor_critico` de la tabla).
+
+**4. Valores observados.**
+
+- Para $m=12$: $Q=$ `r round(tabla_ljung2_11$Estadistico_Q[1], 2)`, `r tabla_ljung2_11$Grados_libertad[1]` gl, valor crítico `r round(tabla_ljung2_11$Valor_critico[1], 2)`, valor p `r round(tabla_ljung2_11$Valor_p[1], 3)`.
+
+- Para $m=24$: $Q=$ `r round(tabla_ljung2_11$Estadistico_Q[2], 2)`, `r tabla_ljung2_11$Grados_libertad[2]` gl, valor crítico `r round(tabla_ljung2_11$Valor_critico[2], 2)`, valor p `r round(tabla_ljung2_11$Valor_p[2], 3)`.
+
+- Para $m=36$: $Q=$ `r round(tabla_ljung2_11$Estadistico_Q[3], 2)`, `r tabla_ljung2_11$Grados_libertad[3]` gl, valor crítico `r round(tabla_ljung2_11$Valor_critico[3], 2)`, valor p `r round(tabla_ljung2_11$Valor_p[3], 3)`.
+
+**5. Decisión.** `r ifelse(all(tabla_ljung2_11$Valor_p > 0.05), "No se rechaza", "Se rechaza")` $H_0$ en los tres valores de $m$.
+
+**6. Lectura.** No se encuentra evidencia de autocorrelación conjunta en los errores en ninguno de los tres horizontes, por lo que se comportan como ruido blanco y el modelo captura adecuadamente la dependencia temporal. Esto no significa que los errores sean completamente independientes, sino que la prueba no encontró problemas.
+
+### Normalidad
+
+#### Asimetría y Curtosis
+
+```{r}
+asimetria2_11 <- moments::skewness(residuos2_11)
+curtosis2_11 <- moments::kurtosis(residuos2_11)
+
+cat(
+  "Asimetría de los residuos:", round(asimetria2_11, 4), "\n",
+  "Curtosis de los residuos:", round(curtosis2_11, 4), "\n"
+)
+```
+Los errores presentan una asimetría de 0.0614, cercana a cero, y una curtosis de 3.0232, próxima al valor 3 de la distribución normal. Esto sugiere que su distribución es aproximadamente simétrica y presenta una forma cercana a la normal.
+
+#### Jarque Bera
+
+```{r}
+jb2_11 <- jarque.bera.test(residuos2_11)
+
+cat(
+  "Prueba de Jarque-Bera\n",
+  "Estadístico:", round(as.numeric(jb2_11$statistic), 4), "\n",
+  "Grados de libertad:", as.numeric(jb2_11$parameter), "\n",
+  "Valor p:", round(jb2_11$p.value, 4), "\n"
+)
+```
+
+**1. Hipótesis.**
+
+$H_0:S=0$ y $K=3$ (errores normales)
+
+$H_1:S\neq 0$ o $K\neq 3$,
+
+con $S$ la asimetría y $K$ la curtosis.
+
+**2. Estadístico y distribución.**
+
+$$JB=\frac{n}{6}\Big[S^2+\frac{(K-3)^2}{4}\Big]\;\overset{a}{\sim}\;\chi^2_2.$$
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$JB>\chi^2_{0,95;\,2}=$ `r round(qchisq(0.95, 2), 4)`.
+
+**4. Valor observado.**
+
+- $S=$ `r round(asimetria2_11, 4)`
+
+- $K=$ `r round(curtosis2_11, 4)`
+
+- $JB=$ `r round(as.numeric(jb2_11$statistic), 4)`
+
+- valor p $=$ `r round(jb2_11$p.value, 4)`.
+
+**5. Decisión.** `r ifelse(jb2_11$p.value < 0.05, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** Los errores del ARIMA$(1,1,1)$ son compatibles con una distribución normal: su asimetría (`r round(asimetria2_11, 2)`) es cercana a cero y su curtosis (`r round(curtosis2_11, 2)`) es casi la de una normal. Esto es coherente con el gráfico Q-Q que se muestra a continuación.
+
+#### QQ-PLOT
+
+```{r}
+datos_qq2_11 <- data.frame(
+  Teoricos = qnorm(ppoints(length(residuos2_11))),
+  Observados = sort(residuos2_11)
+)
+
+grafico_qq2_11 <- ggplot(datos_qq2_11, aes(
+  x = Teoricos,
+  y = Observados
+)) +
+  geom_point(color = "purple") +
+  geom_abline(
+    intercept = mean(residuos2_11),
+    slope = sd(residuos2_11),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  labs(
+    title = "Gráfico Q-Q de los residuos",
+    subtitle = "Modelo ARIMA(1,1,1)",
+    x = "Cuantiles teóricos",
+    y = "Cuantiles muestrales"
+  ) +
+  theme_minimal()
+
+grafico_qq2_11
+
+ggplot2::ggsave(
+  "../figs/serie-2-grafico-qq-residuos-arima-1-1-1.png",
+  grafico_qq2_11,
+  width = 9,
+  height = 6,
+  dpi = 300
+)
+```
+En el gráfico Q-Q, los residuos siguen de cerca la línea diagonal, con ligeras desviaciones en los extremos. Esto concuerda con los estadísticos de asimetría, curtosis y Jarque-Bera, y respalda el supuesto de normalidad de los errores del modelo ARIMA(1,1,1).
+
+### Sobreajuste
+
+```{r}
+# g2_d1 = diff(g2, differences = 1), ya definido en la validación del AR(1)
+sobreajuste2_11 <- sobreajuste(
+  g2_d1,
+  modelos_serie2[["ARIMA_1_1_1"]],
+  d = 1,
+  nombre = "ARIMA(1,1,1)"
+)
+
+tab_sob2_11 <- sobreajuste2_11$tabla
+knitr::kable(tab_sob2_11[, c("Modelo_ampliado", "Parametro_nuevo", "Estimacion",
+                             "Error_estandar", "Estadistico_t", "Grados_libertad",
+                             "Valor_critico", "Valor_p", "Decision")],
+             digits = 4, caption = "Ajuste con un coeficiente más")
+```
+
+#### Un coeficiente autorregresivo más: ARIMA(2,1,1)
+
+**1. Hipótesis.**
+
+$H_0:\phi_2=0$ vs $H_1:\phi_2\neq 0$.
+
+**2. Estadístico y distribución.**
+
+$t=\hat\phi_2/EE(\hat\phi_2)$,
+
+$t$ de Student con $N-M=$ `r tab_sob2_11$Grados_libertad[1]` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$|t|>$ `r round(tab_sob2_11$Valor_critico[1], 3)`.
+
+**4. Valor observado.**
+
+- $\hat\phi_2=$ `r round(tab_sob2_11$Estimacion[1], 4)`
+
+- $EE=$ `r round(tab_sob2_11$Error_estandar[1], 4)`
+
+- $t=$ `r round(tab_sob2_11$Estadistico_t[1], 3)`
+
+- valor p $=$ `r round(tab_sob2_11$Valor_p[1], 4)`.
+
+**5. Decisión.** `r ifelse(tab_sob2_11$Valor_p[1] < 0.05, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** Agregar un segundo término autorregresivo no mejora el modelo: el coeficiente nuevo no se distingue de cero. Esto indica que el ARIMA$(1,1,1)$ no estaba incompleto en la parte autorregresiva.
+
+#### Un coeficiente de promedio móvil más: ARIMA(1,1,2)
+
+**1. Hipótesis.**
+
+$H_0:\theta_2=0$ vs $H_1:\theta_2\neq 0$.
+
+**2. Estadístico y distribución.**
+
+$t=\hat\theta_2/EE(\hat\theta_2)$,
+
+$t$ de Student con `r tab_sob2_11$Grados_libertad[2]` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$|t|>$ `r round(tab_sob2_11$Valor_critico[2], 3)`.
+
+**4. Valor observado.**
+
+- $\hat\theta_2=$ `r round(-tab_sob2_11$Estimacion[2], 4)` (signo del curso; el paquete reporta $\text{ma}_2=$ `r round(tab_sob2_11$Estimacion[2], 4)`)
+
+- $EE=$ `r round(tab_sob2_11$Error_estandar[2], 4)`
+
+- $t=$ `r round(-tab_sob2_11$Estadistico_t[2], 3)` (signo del curso)
+
+- valor p $=$ `r round(tab_sob2_11$Valor_p[2], 4)`.
+
+**5. Decisión.** `r ifelse(tab_sob2_11$Valor_p[2] < 0.05, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** El segundo término de promedio móvil tampoco aporta. Como ninguna de las dos ampliaciones es significativa, el ARIMA$(1,1,1)$ tiene el tamaño justo: no le falta ningún término evidente y no tiene términos de sobra.
+
+## Modelos seleccionado
+
+Aunque los modelos ARIMA(1,1,0) y ARIMA(1,1,1) cumplieron satisfactoriamente los supuestos evaluados, se seleccionó como modelo final el ARIMA(1,1,1). Esto se debe a que, en la prueba de sobreajuste del ARIMA(1,1,0), los coeficientes adicionales resultaron significativos, lo que indica que incorporar términos AR o MA aporta información al modelo. En cambio, las ampliaciones del ARIMA(1,1,1) no fueron significativas, por lo que su estructura resulta suficiente y no requiere agregar más parámetros.
+
+## Ciclo Completo
+
+Para la Serie 2, se aplicó la transformación Box-Cox con $\lambda=2.36$ y se determinó que era necesaria una diferencia regular ($d=1$). El análisis de la ACF, la PACF y la EACF permitió proponer los modelos ARIMA(1,1,0), ARIMA(1,1,1) y ARIMA(1,1,2), que se estimaron mediante ML y CSS, obteniendo resultados similares.
+
+La comparación mediante AIC y SBC favoreció modelos diferentes, por lo que se evaluaron sus residuos. Aunque el ARIMA(1,1,0) cumplió los supuestos, las pruebas de sobreajuste mostraron que agregar términos AR o MA aportaba información significativa. En cambio, el ARIMA(1,1,1) cumplió satisfactoriamente los chequeos y sus ampliaciones no fueron significativas. Por ello, se seleccionó como modelo final el ARIMA(1,1,1).
+
+# Serie 3
+
+## Contexto
+
+La serie mide cuántos millones de pesos factura cada mes la empresa por sus planes de datos móviles. Para la decisión del crédito pesan sobre todo el crecimiento de un mes a otro y qué tanto se arrastran las sorpresas: si un mes sale mal, ¿se corrige solo o se queda en los meses siguientes? Además, quedarse corto cuesta 2,1 % mensual y quedarse largo solo 0,4 %, así que equivocarse hacia abajo es mucho más caro.
+
+## Diagnóstico inicial
+
+```{r}
+grafico_serie3_diag <- panel_diagnostico(
+  serie3,
+  nombre = "Ingresos mensuales por servicios de datos móviles",
+  nombre_x = "Fecha",
+  nombre_y = "Ingresos (millones de pesos corrientes)"
+)
+
+grafico_serie3_diag
+
+ggplot2::ggsave(
+  "../figs/serie-3-diagnostico_inicial.png",
+  grafico_serie3_diag,
+  width = 9,
+  height = 6,
+  dpi = 300
+)
+```
+
+El gráfico muestra que los ingresos por servicios de datos móviles tienen una tendencia creciente a lo largo del tiempo, aunque presentan algunas caídas y fluctuaciones. La ACF disminuye lentamente y se mantiene por encima de las bandas de confianza durante varios rezagos, mientras que la PACF muestra un pico muy alto en el primer rezago y luego valores cercanos a cero.
+
+## Escala y estabilización de la varianza
+
+### Gráfico de la serie y relación entre dispersión y nivel
+
+```{r}
+diagnostico <- diagnostico_varianza(serie3$y)
+
+graficos <- graficos_serie(
+  serie = serie3,
+  diagnostico = diagnostico,
+  titulo = "Ingresos mensuales por servicios de datos móviles",
+  nombre_eje = "Ingresos (millones de pesos corrientes)",
+  unidad = "millones de pesos corrientes"
+)
+
+print(graficos)
+
+ggplot2::ggsave("../figs/serie-3-diagnostico.png", graficos,
+                width = 12, height = 6, dpi = 300)
+```
+
+El gráfico temporal muestra que los ingresos mensuales por servicios de datos móviles presentan un crecimiento general entre 2014 y 2026, aunque con fluctuaciones y períodos de descenso, especialmente hacia el final de la serie. En el diagnóstico de varianza, la pendiente estimada es 0,982, con un intervalo de confianza del 95 % entre `r round(as.numeric(diagnostico$ic_pendiente[1]), 2)` y `r round(as.numeric(diagnostico$ic_pendiente[2]), 2)`, por lo que $\lambda=1-0,982=0,018$, un valor cercano a cero. Como solo se usaron 8 bloques, el intervalo es ancho y esta pista se confirma con el perfil de verosimilitud. Esto indica que la desviación estándar de la primera diferencia aumenta aproximadamente de forma proporcional al nivel medio de los ingresos y sugiere que una transformación logarítmica podría estabilizar la varianza. Se utiliza la desviación estándar de la primera diferencia, y no la de la serie en niveles, porque permite estudiar la variabilidad de los cambios mensuales sin mezclarla directamente con las variaciones acumuladas del nivel de la serie.
+
+### Perfil de Box y Cox
+
+```{r}
+perfil_serie3 <- perfil_lambda(
+  y = serie3$y,
+  orden = c(0, 1, 0),
+  tendencia = TRUE,
+  lambdas = round(seq(-2, 4, by = 0.05), 2)
+)
+
+# Pérdida de ajuste en lambda = 1 respecto al máximo
+G1 <- 2 * (max(perfil_serie3$perfil$loglik, na.rm = TRUE) -
+             perfil_serie3$perfil$loglik[which.min(abs(perfil_serie3$perfil$lambda - 1))])
+
+cat("Lambda estimado:", perfil_serie3$lambda_hat, "\n")
+cat("IC 95 %:", perfil_serie3$ic, "\n")
+```
+
+```{r}
+# Perfil centrado en el máximo (para que el eje sea "respecto al máximo")
+perfil_centrado <- perfil_serie3
+perfil_centrado$perfil$loglik <- perfil_serie3$perfil$loglik -
+  max(perfil_serie3$perfil$loglik, na.rm = TRUE)
+
+grafico_perfil <- graficar_perfil(
+  resultado = perfil_centrado,
+  titulo = "Perfil de Box y Cox – Ingresos por servicios de datos móviles"
+) +
+  ggplot2::geom_vline(xintercept = perfil_serie3$ic,
+                      linetype = "dashed", color = "turquoise3") +
+  ggplot2::geom_hline(yintercept = -3.841 / 2, linetype = "dotted") +
+  ggplot2::labs(y = "Log-verosimilitud (respecto al máximo)",
+                caption = "Líneas verdes: IC del 95 %. Línea punteada: corte de la chi-cuadrado (3,841/2).") +
+  ggplot2::coord_cartesian(ylim = c(-10, 0.5))
+
+print(grafico_perfil)
+
+ggplot2::ggsave("../figs/serie-3-perfil-boxcox.png", grafico_perfil,
+                width = 9, height = 6, dpi = 300)
+```
+
+El perfil de log-verosimilitud da un valor estimado $\hat\lambda=$ `r round(perfil_serie3$lambda_hat, 2)` y un intervalo de confianza del 95 % entre `r round(perfil_serie3$ic[1], 3)` y `r round(perfil_serie3$ic[2], 3)`. Como el intervalo contiene el cero, pero no el uno (con $\lambda=1$ el ajuste empeora en `r round(G1, 1)` unidades, mucho más que el corte de 3,841), se elige $\lambda=0$, correspondiente al logaritmo natural. Esta elección se justifica porque cero está dentro del intervalo de valores compatibles con los datos, mientras que uno queda fuera. Además, el logaritmo permite interpretar las diferencias de la serie como cambios relativos.
+
+Para calcular el perfil se utilizó un modelo ARIMA(0,1,0) con tendencia, que es el más sencillo que ya recoge lo que se ve en la serie (un nivel que cambia y un crecimiento promedio), manteniendo la misma especificación para todos los valores de $\lambda$. La función incorpora la corrección jacobiana mediante el término $(\lambda-1)\sum \ln(y_t)$, calculado sobre la serie escalada. De esta manera se pueden comparar las log-verosimilitudes de las distintas transformaciones. Se fijó una diferencia $d=1$ desde el comienzo, decisión que posteriormente se contrasta en la sección 4 mediante el análisis de estacionariedad.
+
+##  Qué representa la serie transformada
+
+```{r}
+serie3$y_log <- boxcox_tr(serie3$y, lambda = 0)
+serie3$dy_log <- c(NA, diff(serie3$y_log))
+```
+
+Como se eligió $\lambda = 0$, la serie transformada es
+
+$$g(Z_t) = \ln Z_t$$
+
+y su primera diferencia es
+
+$$\nabla g(Z_t) = \nabla \ln Z_t = \ln Z_t - \ln Z_{t-1}.$$
+
+El logaritmo de $Z_t$ expresa los ingresos en escala relativa y no directamente en millones de pesos. La primera diferencia es el cambio relativo de los ingresos entre un mes y el anterior: $100\,\nabla \ln Z_t$ se aproxima al porcentaje de variación mensual (el valor exacto es $100\,(e^{\nabla \ln Z_t} - 1)$, casi igual cuando los cambios son pequeños). Un valor positivo significa que los ingresos subieron respecto al mes anterior y uno negativo que bajaron.
+
+## Orden de integración
+
+### Varianzas, r1 y ACF
+
+```{r}
+z  <- serie3$y_log
+d1 <- diff(z)
+
+tabla_dif <- resumen_diferencias(z)
+knitr::kable(tabla_dif, digits = c(0, 0, 6, 4),
+             caption = "Varianza muestral y autocorrelación de primer orden")
+```
+
+```{r}
+acf_casos <- graficar_acf(z)
+print(acf_casos)
+
+ggplot2::ggsave("../figs/serie-3-ACF-diferencias.png", acf_casos,
+                width = 9, height = 6, dpi = 300)
+```
+
+En el logaritmo de los ingresos la ACF baja muy despacio y su primera autocorrelación es `r round(tabla_dif$r1[1], 3)`, casi uno; así se comportan las series que no son estables en media. Al restar el mes anterior, la varianza baja de `r round(tabla_dif$Varianza[1], 4)` a `r round(tabla_dif$Varianza[2], 5)` y la primera autocorrelación queda en `r round(tabla_dif$r1[2], 3)`, pequeña y positiva. Al diferenciar otra vez, la varianza vuelve a subir hasta `r round(tabla_dif$Varianza[3], 5)` y la primera autocorrelación pasa a `r round(tabla_dif$r1[3], 3)`, un valor negativo y grande. Esa es la señal típica de haber diferenciado de más. En cambio, la primera diferencia tiene la varianza más pequeña y una primera autocorrelación positiva (no negativa ni cercana a $-0{,}5$), por lo que una sola diferencia no es excesiva. Por eso la evidencia apunta a $d = 1$.
+
+### Pruebas de Dickey y Fuller aumentadas
+
+Las pruebas se hacen en forma secuencial: primero sobre $g(Z_t)$ y, solo si no se rechaza la raíz unitaria, sobre $\nabla g(Z_t)$ (y después sobre $\nabla^2 g(Z_t)$ si hiciera falta). 
+
+En todas se elige el número de rezagos $P$ con el criterio BIC, con máximo $P_{\max} = \lfloor 12\,(n/100)^{1/4} \rfloor$
+
+El logaritmo de los ingresos sube de manera sostenida a lo largo de todo el período, por eso la primera prueba incluye constante y tendencia.
+
+```{r}
+adf1 <- adf_tabla(y = serie3$y_log, nombre = "Logaritmo de ingresos",
+                  d = 0, tipo = "trend")
+adf2 <- adf_tabla(y = serie3$y_log, nombre = "Primera diferencia del logaritmo",
+                  d = 1, tipo = "drift")
+knitr::kable(rbind(adf1, adf2), caption = "Pruebas ADF en estrategia secuencial")
+```
+
+#### Prueba 1: $g(Z_t) = \ln Z_t$, con constante y tendencia
+
+**1. Hipótesis.** Con la regresión
+
+$$\nabla g(Z_t)=\alpha+\beta t+\gamma\, g(Z_{t-1})+\sum_{i=1}^{P}\psi_i\,\nabla g(Z_{t-i})+a_t,$$
+
+
+$H_0:\gamma=0$ (hay raíz unitaria) frente a $H_1:\gamma<0$ (la serie es estacionaria alrededor de una recta).
+
+**2. Estadístico y distribución.** 
+
+$$\tau=\hat\gamma/EE(\hat\gamma)$$
+
+Bajo $H_0$ sigue la distribución de Dickey y Fuller para la especificación con constante y tendencia, con valores críticos de MacKinnon (1996) para $N=$ `r adf1$N`.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si 
+
+$$\tau < c_{0,05} =$$ `r round(adf1$Valor_critico,2)`.
+
+**4. Valor observado.** Rezagos elegidos con BIC: $P=$ `r adf1$Rezagos` (de un máximo de `r adf1$p_max`). $\tau=$ `r round(adf1$Estadistico, 4)` y valor p $=$ `r round(adf1$p_valor, 3)`.
+
+**5. Decisión.** `r ifelse(adf1$Decision == "Rechaza H0", "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** No hay evidencia de que el logaritmo de los ingresos sea estable alrededor de una recta. En palabras sencillas: cuando un mes sorprende, la sorpresa no se borra con el tiempo, el nivel se queda en el nuevo lugar. Por eso se pasa a probar la primera diferencia.
+
+#### Prueba 2: $\nabla g(Z_t)$, con constante
+
+Se gráfica la primera diferencia para elegir la especificación
+
+```{r}
+# Primera diferencia del logaritmo
+d1 <- diff(serie3$y_log)
+
+grafico_d1 <- ggplot(
+  data.frame(fecha = serie3$fecha[-1], y = as.numeric(d1)),
+  aes(x = fecha, y = y)
+) +
+  geom_line(color = "purple", linewidth = 0.7) +
+  geom_hline(yintercept = 0, linetype = 2) +
+  geom_hline(yintercept = mean(d1), color = "turquoise1",
+             linetype = 2) +
+  labs(
+    title = "Primera diferencia del logaritmo de los ingresos",
+    x = "Fecha",
+    y = expression(nabla*log(Z[t]))
+  ) +
+  theme_minimal()
+
+# Mostrar gráfico
+grafico_d1
+
+# Guardar el mismo gráfico
+ggsave(
+  "../figs/serie-3-primera-diferencia.png",
+  plot = grafico_d1,
+  width = 11,
+  height = 6,
+  dpi = 300
+)
+```
+
+la serie fluctúa alrededor de una media positiva, representada por la línea azul, sin presentar una tendencia creciente o decreciente definida. Por esta razón, para aplicar la prueba aumentada de Dickey-Fuller se selecciona una especificación con constante y sin tendencia determinista (`drift`).
+
+**1. Hipótesis.** Con la regresión
+
+$$\nabla^2 g(Z_t)=\alpha+\gamma\,\nabla g(Z_{t-1})+\sum_{i=1}^{P}\psi_i\,\nabla^2 g(Z_{t-i})+a_t,$$
+
+$H_0:\gamma=0$ (la primera diferencia tiene raíz unitaria)  vs $H_1:\gamma<0$ (es estacionaria alrededor de una media constante).
+
+**2. Estadístico y distribución.** 
+
+$$\tau=\hat\gamma/EE(\hat\gamma)$$
+
+Bajo $H_0$ sigue la distribución de Dickey y Fuller para la especificación con constante, con valores críticos de MacKinnon (1996) para $N=$ `r adf2$N`.
+
+**3. Región de rechazo al 5 %.** 
+
+Se rechaza $H_0$ si $\tau < c_{0,05} =$ `r round(adf2$Valor_critico,2)`.
+
+**4. Valor observado.** 
+
+$P=$ `r adf2$Rezagos` (BIC, máximo `r adf2$p_max`). $\tau=$ `r round(adf2$Estadistico,2)` y valor p `r ifelse(adf2$p_valor < 0.0001, "< 0,0001", round(adf2$p_valor, 4))`.
+
+**5. Decisión.** 
+
+`r ifelse(adf2$Decision == "Rechaza H0", "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** La primera diferencia ya es estable: los cambios en los ingresos suelen mantenerse alrededor de un promedio y no crecen sin control. Como con una diferencia ya se logra que la serie sea estable, no es necesario aplicar una segunda, porque eso sería hacer más cambios de los necesarios.
+
+### Decisión sobre el número de diferencias
+
+Con todo lo anterior se decide $d=1$: la ACF del logaritmo baja lentamente, la prueba de Dickey y Fuller no rechaza la raíz unitaria en el nivel, la primera diferencia sí es estable y la segunda ya muestra signos de sobrediferenciación.
+
+En el caso de que el logaritmo de los ingresos fuera estacionario alrededor de una tendencia determinista, esta se podría eliminar estimando por mínimos cuadrados una regresión lineal, $g(Z_t)=\beta_0+\beta_1 t+W_t$, y trabajar con los residuos $W_t$, que quedan oscilando alrededor de cero. 
+
+Si en lugar de quitar la recta se diferenciara, se obtendría $\nabla g(Z_t)=\beta_1+W_t-W_{t-1}$: la serie quedaría con un término de promedio móvil con raíz exactamente en 1, que no es invertible, y se vería una autocorrelación negativa artificial. 
+
+En cuanto a los choques, en una serie estable alrededor de una recta una sorpresa se va borrando y la serie regresa a la recta; en una con tendencia estocástica, los choques tienen efectos permanentes sobre el nivel de la serie, por lo que no se regresa necesariamente a una trayectoria determinista anterior. Como aquí no se pudo rechazar la raíz unitaria, no se quita una recta y se trabaja con la primera diferencia.
+
+### Constante $\theta_0$
+
+La media de la serie diferenciada $W_t=\nabla \ln Z_t$ se prueba con el error estándar que tiene en cuenta la autocorrelación (regla SW), usando $h=12$ rezagos, que es aproximadamente $\sqrt{n}$.
+
+```{r}
+res_4d <- prueba_media(d1, nombre = "∇ ln Z_t", h = 12)
+knitr::kable(res_4d, digits = 5)
+```
+
+**1. Hipótesis.** 
+
+$H_0:\theta_0=0$ vs $H_1:\theta_0\neq 0$ 
+
+donde $\theta_0$ es la media de $W_t$.
+
+**2. Estadístico y distribución.**
+
+$$t_{SW}=\frac{\bar W}{SW},\qquad SW=\sqrt{\frac{\hat\gamma_0}{n}\Big(1+2\sum_{j=1}^{h}r_j\Big)}.$$
+
+Bajo $H_0$ se aproxima a una normal estándar.
+
+**3. Región de rechazo al 5 %.** 
+
+Se rechaza $H_0$ si $|t_{SW}|>1{,}96$ (la columna `Valor_critico` de la tabla usa 2, que es su valor aproximado).
+
+**4. Valor observado.** 
+
+- $\bar W=$ `r round(res_4d$Media, 5)`, 
+
+- Factor $1+2\sum r_j=$ `r round(res_4d$Factor_SW, 3)`, 
+
+- $SW=$ `r round(res_4d$EE_ajustado, 5)`
+
+- $t_{SW}=$ `r round(res_4d$Estadistico, 2)` 
+
+- Valor p $=$ `r round(res_4d$Valor_p, 4)`.
+
+**5. Decisión.** 
+
+`r ifelse(abs(res_4d$Estadistico) > 1.96, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura:** La prueba indica que la media de la primera diferencia del logaritmo de los ingresos es positiva y estadísticamente distinta de cero. Por tanto, existe evidencia de un crecimiento promedio mensual positivo en los ingresos por servicios de datos móviles. Esto sugiere que, al modelar la serie diferenciada, se debe incluir una constante $\theta_0$, pues representa ese crecimiento medio. La media estimada es de 0.00931, equivalente aproximadamente a un crecimiento mensual del 0.94 %.
+
+
+## Identificación
+
+### ACF, PACF y EACF
+
+```{r}
+# Serie diferenciada
+W <- diff(serie3$y_log)
+
+# Gráficos ACF y PACF
+grafico_acf_pacf <- acf_pacf_w(W, m = 36, "W_t")
+
+# Mostrar gráfico
+grafico_acf_pacf
+
+# Guardar gráfico
+ggplot2::ggsave(
+  "../figs/serie-3-acf-pacf.png",
+  plot = grafico_acf_pacf,
+  width = 11,
+  height = 6,
+  dpi = 300
+)
+```
+
+Se utilizaron m=36 rezagos, que es aproximadamente un cuarto del tamaño de la muestra (n=143). Esto permite examinar la dependencia de corto y mediano plazo sin llegar a rezagos con muy pocos datos. Como la serie no tiene estacionalidad, no se busca ningún patrón en rezagos específicos como el 12, el 24 o el 36.
+
+Se usaron dos bandas de referencia. La roja, $\pm 1.96/\sqrt{143}=\pm0.1639$, sirve para ver si cada autocorrelación es distinta de cero y se usa en la ACF y en la PACF. La azul, de Bartlett, se va ensanchando con el rezago y sirve para juzgar la ACF cuando se busca un corte. En la ACF, la mayoría de las autocorrelaciones se encuentran dentro de las bandas. La del rezago 1 vale 0.1608, justo por debajo de la banda roja. Se destacan los rezagos 16 y 34, con autocorrelaciones de 0.1903 y -0.1831: el del rezago 16 sobrepasa por muy poco la banda de Bartlett (0.178) y el del 34 queda dentro de ella (0.197). Son picos aislados, sin barras vecinas que los acompañen, y con 36 rezagos se espera que casi dos salgan de la banda roja solo por casualidad, por lo que no se interpretan como estructura de la serie. Por su parte, la PACF no presenta autocorrelaciones parciales que superen la banda de referencia; la del rezago 1 (0.1608) queda en el borde. Tampoco se observa un corte claramente definido en ninguna de las dos funciones.
+
+En conjunto, la ACF y la PACF presentan valores generalmente pequeños, sin un patrón de corte que permita identificar directamente un orden autorregresivo o de promedio móvil. Estos resultados son compatibles con el comportamiento estacionario de la serie diferenciada.
+
+```{r}
+tab <- eacf_reg(W, ar_max = 5, ma_max = 8)
+
+sim <- simbolos_eacf(tab, length(W))
+
+# Tabla con rótulos de filas (AR) y columnas (MA)
+sim_mostrar <- sim
+rownames(sim_mostrar) <- paste0("AR ", 0:5)
+colnames(sim_mostrar) <- paste0("MA ", 0:8)
+noquote(sim_mostrar)
+```
+
+```{r}
+vertices_eacf(sim)
+```
+
+En la tabla EACF, las filas son el orden autorregresivo (AR 0 a 5) y las columnas el de media móvil (MA 0 a 8). La fila AR 0 tiene solo O, es decir, autocorrelaciones cercanas a cero, y de la columna MA 1 en adelante casi todo son O, con algunas X aisladas en las filas AR 4 y AR 5. Las X más claras están en la columna MA 0 desde la fila AR 1, lo que quiere decir que, según esta tabla, un modelo solo autorregresivo como el (1,0) no deja la dependencia bien explicada. Los vértices que muestra la segunda tabla, (0,0), (0,1), (0,2) y (1,1), entre otros, son los órdenes pequeños que sí quedan en una esquina de O. Por tanto, existen varios órdenes posibles y no se observa un patrón único que permita elegir directamente un solo modelo.
+
+
+### Modelos candidatos
+
+**Primer modelo candidato: ARIMA(0,1,0) con constante:** este corresponde a representar la primera diferencia del logaritmo de los ingresos como una serie alrededor de una media constante, sin incluir términos autorregresivos ni de promedio móvil. Este modelo se considera porque la mayoría de los valores de la ACF y la PACF están dentro de las bandas de confianza, lo que indica que no hay una dependencia clara entre las observaciones de distintos meses. Si el proceso fuera solo ruido alrededor de una media, la ACF y la PACF no tendrían barras fuera de las bandas y la EACF tendría una O en la esquina $(0,0)$, que es justo lo que se observa, por lo que se considera este modelo.
+
+**Segundo modelo candidato: ARIMA(0,1,1) con constante:** incluye un término de promedio móvil de orden uno. Se considera porque la EACF también identifica el orden $(0,1)$ como uno de los primeros candidatos. Este modelo permite representar una posible relación entre el valor actual de la serie diferenciada y el error del período anterior. En un MA(1) la ACF se corta después del rezago 1 y la PACF decae poco a poco, y en la EACF el triángulo de O parte de $(0,1)$. Aquí la primera autocorrelación (0.1608) está en el borde de la banda y no se ve un patrón muy marcado, pero la EACF sí marca $(0,1)$, por lo que este modelo se conserva como alternativa para comparar si incluir ese término mejora la representación de la serie.
+
+**Tercer modelo candidato: ARIMA(1,1,0) con constante.** Se incluye un término autorregresivo de orden uno. Se considera porque la PACF muestra una posible relación entre el valor actual de la serie diferenciada y el valor del período anterior. En un AR(1) la PACF se corta después del rezago 1 y la ACF decae poco a poco. Aquí la PACF tiene su barra más alta en el rezago 1 (0.1608), pero en el borde de la banda, y la EACF no respalda este orden porque la celda $(1,0)$ tiene una X. Por eso se conserva solo como alternativa para comparar con los criterios de información. El orden $(1,1)$, que sí aparece como vértice en la EACF, se evalúa más adelante en la prueba de sobreajuste.
+
+**¿Por qué no se eligen otros órdenes por ahora?:** No se proponen modelos con términos autorregresivos de mayor orden porque la PACF no presenta rezagos que sobresalgan de las bandas de confianza y tampoco se observa un patrón claro que indique la necesidad de incluirlos. De igual manera, no se consideran inicialmente modelos con órdenes de promedio móvil mayores que uno, porque la ACF no muestra un corte claro que justifique incluir más términos.
+
+## Estimación y selección
+
+### Estimación por máxima verosimilitud exacta
+
+```{r}
+modelo_010 <- ajustar_modelo(
+  z = serie3$y,
+  orden = c(0, 1, 0),
+  lambda = 0,
+  constante = TRUE,
+  metodo = "ML"
+)
+
+knitr::kable(
+  modelo_010$coeficientes,
+  digits = 5,
+  caption = "Coeficientes del modelo ARIMA(0,1,0)"
+)
+
+modelo_010$sigma2
+```
+
+
+La constante estimada es 0.00931, lo que indica que el cambio promedio mensual del logaritmo de los ingresos es positivo. En términos sencillos, el modelo estima que los ingresos por servicios de datos móviles crecen, en promedio, aproximadamente un 0.93 % cada mes. Además, el intervalo de confianza del 95 % indica que la constante podría estar entre 0.00407 y 0.01455. Como todo el intervalo está por encima de cero, hay evidencia de que el crecimiento promedio mensual es positivo y no igual a cero. Esto significa que, según el modelo, los ingresos presentan un crecimiento promedio mensual, aunque ese crecimiento puede variar de un mes a otro.
+
+**Notación del modelo:**
+
+En la notación del curso, el modelo estimado es:
+
+$$
+(1-B)\ln(Z_t)=0.0093+a_t,\qquad \hat\sigma_a^2=0.0010216
+$$
+
+donde $Z_t$ representa los ingresos mensuales por servicios de datos móviles y $a_t$ es el término de error del modelo.
+
+```{r}
+modelo_011 <- ajustar_modelo(
+  z = serie3$y,
+  orden = c(0, 1, 1),
+  lambda = 0,
+  constante = TRUE,
+  metodo = "ML"
+)
+
+knitr::kable(
+  modelo_011$coeficientes,
+  digits = 5,
+  caption = "Coeficientes del modelo ARIMA(0,1,1)"
+)
+
+modelo_011$sigma2
+```
+
+La constante estimada de 0.00935 indica que el cambio promedio mensual del logaritmo de los ingresos es positivo, lo que equivale a un crecimiento aproximado del 0.94 % mensual. Su intervalo de confianza del 95 % está completamente por encima de cero, por lo que hay evidencia de un crecimiento promedio mensual positivo. Por otra parte, el término MA(1) indica que el cambio de los ingresos en un mes también está relacionado con el error aleatorio del mes anterior. Su intervalo de confianza tampoco contiene el cero, lo que sugiere que ese efecto es relevante en el modelo. En otras palabras, el modelo considera tanto un crecimiento promedio mensual como la influencia de los errores del mes anterior. La varianza estimada de los errores es 0.0009918.
+
+**Notación del modelo:**
+
+En la notación del curso, el modelo estimado es:
+
+$$
+(1-B)\ln(Z_t)=0.0094+(1-\hat\theta_1B)a_t,\qquad \hat\theta_1=-0.1799,\qquad \hat\sigma_a^2=0.0009918
+$$
+
+que, al reemplazar $\hat\theta_1$, queda
+
+$$
+(1-B)\ln(Z_t)=0.0094+(1+0.1799B)a_t.
+$$
+
+El signo cambia porque el paquete escribe el promedio móvil como $1+\text{ma}_1B$ y reporta $\text{ma}_1=0.1799$, mientras que el curso escribe $1-\theta_1B$. Por eso $\hat\theta_1=-\text{ma}_1=-0.1799$.
+
+```{r}
+modelo_110 <- ajustar_modelo(
+  z = serie3$y,
+  orden = c(1, 1, 0),
+  lambda = 0,
+  constante = TRUE,
+  metodo = "ML"
+)
+
+knitr::kable(
+  modelo_110$coeficientes,
+  digits = 5,
+  caption = "Coeficientes del modelo ARIMA(1,1,0)"
+)
+
+modelo_110$sigma2
+```
+
+La constante estimada de 0.00935 indica que el cambio promedio mensual del logaritmo de los ingresos es positivo, lo que equivale a un crecimiento aproximado del 0.94 % mensual. Su intervalo de confianza del 95 % está completamente por encima de cero, por lo que hay evidencia de un crecimiento promedio mensual positivo. Por otra parte, el término AR(1), con una estimación de 0.16056, sugiere que el cambio de los ingresos en un mes puede estar relacionado positivamente con el cambio del mes anterior. Sin embargo, su intervalo de confianza incluye ligeramente el cero, por lo que no hay evidencia suficiente al 5 % para afirmar que ese efecto sea significativo. En otras palabras, el modelo recoge un crecimiento promedio mensual positivo, aunque la influencia del cambio del mes anterior no es concluyente.
+
+**Notación del modelo:**
+
+En la notación del curso, el modelo estimado es:
+
+$$
+(1-\hat\phi_1B)(1-B)\ln(Z_t)=\hat\theta_0+a_t,\qquad \hat\phi_1=0.1606,\quad \hat\theta_0=0.00785,\quad \hat\sigma_a^2=0.0009951
+$$
+
+La constante $\hat\theta_0$ no es la que reporta el paquete (0.00935), sino $\hat\theta_0=\hat\mu(1-\hat\phi_1)$, donde $\hat\mu$ es la media estimada de la serie diferenciada.
+
+### Máxima verosimilitud condicional frente a exacta
+
+```{r}
+css_010 <- ajustar_modelo(
+  z = serie3$y,
+  orden = c(0, 1, 0),
+  lambda = 0,
+  constante = TRUE,
+  metodo = "CSS"
+)
+
+knitr::kable(
+  css_010$coeficientes,
+  digits = 5,
+  caption = "Coeficientes del modelo ARIMA(0,1,0) - CSS"
+)
+
+css_010$sigma2
+```
+
+```{r}
+css_011 <- ajustar_modelo(
+  z = serie3$y,
+  orden = c(0, 1, 1),
+  lambda = 0,
+  constante = TRUE,
+  metodo = "CSS"
+)
+
+knitr::kable(
+  css_011$coeficientes,
+  digits = 5,
+  caption = "Coeficientes del modelo ARIMA(0,1,1) - CSS"
+)
+
+css_011$sigma2
+```
+
+```{r}
+css_110 <- ajustar_modelo(
+  z = serie3$y,
+  orden = c(1, 1, 0),
+  lambda = 0,
+  constante = TRUE,
+  metodo = "CSS"
+)
+
+knitr::kable(
+  css_110$coeficientes,
+  digits = 5,
+  caption = "Coeficientes del modelo ARIMA(1,1,0) - CSS"
+)
+
+css_110$sigma2
+```
+
+Para el modelo ARIMA(0,1,1) con constante, las estimaciones obtenidas por máxima verosimilitud exacta y condicional son prácticamente iguales. La constante estimada pasa de 0.009353155 con máxima verosimilitud exacta a 0.009355414 con máxima verosimilitud condicional, mientras que la varianza estimada pasa de 0.0009918223 a 0.0009918316. El coeficiente de promedio móvil pasa de 0.17988 con máxima verosimilitud exacta a 0.18111 con la condicional. Estas diferencias son muy pequeñas, lo que indica que el método de estimación no modifica sustancialmente los resultados para esta serie. Esto puede explicarse, en parte, porque se cuenta con 143 observaciones de la serie diferenciada, por lo que el efecto de las condiciones iniciales tiene una incidencia reducida sobre la estimación. 
+
+Además, el parámetro de promedio móvil estimado por R es 0.1799; al expresarlo en la convención del curso, el coeficiente es $\theta_1=-0.1799$, de modo que la raíz del polinomio de promedio móvil $1-\theta_1B$ es aproximadamente $-5.56$, cuya distancia al círculo unitario indica que no está cerca de este.
+
+
+Para el modelo ARIMA(0,1,0) con constante, las estimaciones obtenidas por máxima verosimilitud exacta y condicional son idénticas. En ambos métodos, la constante estimada es 0.009310062 y la varianza estimada es 0.0010216312. Esta coincidencia indica que, para este modelo, el método de estimación no genera diferencias en los resultados. Esto se debe a que el modelo no contiene términos autorregresivos ni de promedio móvil, por lo que no requiere estimar coeficientes asociados a rezagos y las condiciones iniciales no generan diferencias entre los dos procedimientos. 
+
+Además, al no existir un polinomio autorregresivo ni de promedio móvil, no hay raíces cuya cercanía al círculo unitario deba evaluarse. Por tanto, la igualdad de las estimaciones es coherente con la estructura sencilla del modelo y con el tamaño de la muestra, que hace que las condiciones iniciales tengan poca relevancia.
+
+Por último, para el modelo ARIMA(1,1,0), los resultados de los dos métodos son muy parecidos. La constante cambia muy poco, de 0.0093472 a 0.0093523. Lo mismo ocurre con el valor AR(1), que pasa de 0.1605640 a 0.1616869, y con la varianza, que cambia de 0.0009951 a 0.0010021. Esto muestra que usar uno u otro método da resultados muy similares.
+
+#### Cercanía de las raíces al círculo unitario
+
+```{r}
+# Raíz del polinomio MA
+theta1 <- modelo_011$modelo$coef["ma1"]
+raices <- polyroot(c(1, theta1))
+
+datos_raices <- data.frame(
+  Real = Re(raices),
+  Imaginaria = Im(raices)
+)
+
+theta <- seq(0, 2*pi, length.out = 300)
+
+circulo <- data.frame(
+  Real = cos(theta),
+  Imaginaria = sin(theta)
+)
+
+grafico_raices_011 <- ggplot() +
+  geom_path(
+    data = circulo,
+    aes(x = Real, y = Imaginaria),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_point(
+    data = datos_raices,
+    aes(x = Real, y = Imaginaria),
+    color = "purple",
+    size = 3
+  ) +
+  geom_hline(yintercept = 0, color = "gray60") +
+  geom_vline(xintercept = 0, color = "gray60") +
+  coord_equal() +
+  labs(
+    title = "Raíz del polinomio de media móvil",
+    subtitle = "Modelo ARIMA(0,1,1) con constante",
+    x = "Parte real",
+    y = "Parte imaginaria"
+  ) +
+  theme_minimal()
+
+grafico_raices_011
+
+ggplot2::ggsave(
+  "../figs/serie-3-raices-arima-0-1-1.png",
+  grafico_raices_011,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+
+En el modelo ARIMA(0,1,1) con constante, la raíz del polinomio de media móvil se encuentra aproximadamente en -5,56 sobre el eje real, por lo que está bastante alejada del círculo unitario. Esto indica que el modelo cumple la condición de invertibilidad y que la raíz no está cerca del límite.
+
+```{r}
+# Raíz del polinomio AR
+phi1 <- modelo_110$modelo$coef["ar1"]
+raices <- polyroot(c(1, -phi1))
+
+datos_raices <- data.frame(
+  Real = Re(raices),
+  Imaginaria = Im(raices)
+)
+
+theta <- seq(0, 2*pi, length.out = 300)
+
+circulo <- data.frame(
+  Real = cos(theta),
+  Imaginaria = sin(theta)
+)
+
+grafico_raices_110 <- ggplot() +
+  geom_path(
+    data = circulo,
+    aes(x = Real, y = Imaginaria),
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_point(
+    data = datos_raices,
+    aes(x = Real, y = Imaginaria),
+    color = "purple",
+    size = 3
+  ) +
+  geom_hline(yintercept = 0, color = "gray60") +
+  geom_vline(xintercept = 0, color = "gray60") +
+  coord_equal() +
+  labs(
+    title = "Raíz del polinomio autorregresivo",
+    subtitle = "Modelo ARIMA(1,1,0) con constante",
+    x = "Parte real",
+    y = "Parte imaginaria"
+  ) +
+  theme_minimal()
+
+grafico_raices_110
+
+ggplot2::ggsave(
+  "../figs/serie-3-raices-arima-1-1-0.png",
+  grafico_raices_110,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+
+En el modelo ARIMA(1,1,0) con constante, la raíz del polinomio autorregresivo se encuentra aproximadamente en 6,2 sobre el eje real, por lo que está bastante alejada del círculo unitario. Esto indica que el componente autorregresivo cumple la condición de estacionariedad y que la raíz no está cerca del límite
+
+### Comparación por AIC y SBC
+
+Se comparan los tres candidatos todos con $d=1$, la misma constante y la misma muestra común de residuos, que empieza en el mismo $t$ que exige el candidato con mayor $p$; por eso $N$ resulta igual para los tres. Todos los modelos se estiman por máxima verosimilitud exacta.
+
+
+```{r}
+modelos_serie3 <- list(
+  "ARIMA(0,1,0) con constante" = modelo_010$modelo,
+  "ARIMA(0,1,1) con constante" = modelo_011$modelo,
+  "ARIMA(1,1,0) con constante" = modelo_110$modelo
+)
+
+tabla_criterios <- criterios(modelos_serie3)
+
+knitr::kable(
+  tabla_criterios,
+  digits = 4,
+  caption = "AIC y SBC con muestra común"
+)
+```
+
+
+Los resultados muestran que el AIC y el SBC favorecen modelos diferentes. El AIC favorece el modelo ARIMA(0,1,1) con constante, con un valor de -977.071, frente a -976.607 del modelo ARIMA(1,1,0) y -974.866 del modelo ARIMA(0,1,0). Esto indica que, según este criterio, el modelo con un término de promedio móvil representa mejor los datos. Por otro lado, el SBC favorece el modelo ARIMA(0,1,0) con constante, con un valor de -971.910, frente a -971.159 del modelo ARIMA(0,1,1) y -970.695 del modelo ARIMA(1,1,0). Esto se debe a que el SBC tiene más en cuenta la cantidad de parámetros incluidos en el modelo. En consecuencia, los criterios no llevan a una misma elección: el AIC favorece el modelo ARIMA(0,1,1), mientras que el SBC favorece el modelo más sencillo, ARIMA(0,1,0).
+
+Se elige el **ARIMA(0,1,1) con constante**. La ventaja del SBC es pequeña, de menos de un punto, y no alcanza para considerarse una diferencia seria; además, el SBC es el criterio que más castiga los parámetros adicionales, y aquí el único parámetro extra es un coeficiente pequeño. A favor del MA(1) hay tres cosas: el AIC lo prefiere, su coeficiente tiene un intervalo de confianza que no contiene el cero (y la prueba t de la sección de validación lo confirma) y la selección automática de la siguiente sección también lo escoge. El ARIMA(1,1,0) queda casi empatado en el AIC, pero el intervalo de su coeficiente sí incluye el cero y no mejora al MA(1), por lo que no se prefiere. La conclusión es prudente: el efecto del término de promedio móvil es pequeño y los datos no permiten estar muy seguros, pero lo más razonable es conservarlo.
+
+### Selección automática como contraste
+
+```{r}
+modelo_auto <- forecast::auto.arima(
+  serie3$y_log,
+  seasonal = FALSE,
+  d = NA,
+  test = "kpss",
+  stepwise = FALSE,
+  approximation = FALSE,
+  allowdrift = TRUE,
+  allowmean = TRUE,
+  ic = "aicc",
+  trace = FALSE
+)
+summary(modelo_auto)
+```
+
+Como contraste de la selección realizada, se utilizó la función `auto.arima()` del paquete `forecast` de R, aplicada al logaritmo de la serie original. Se estableció `seasonal = FALSE`, dado que no se incluyeron componentes estacionales, y se permitió que la función determinara automáticamente el número de diferencias mediante `d = NA`. Además, se utilizaron `stepwise = FALSE` y `approximation = FALSE` para realizar una búsqueda más amplia sin recurrir a aproximaciones. La función seleccionó un modelo ARIMA(0,1,1) con drift, utilizando el criterio AICc
+
+Esto coincide con el modelo elegido. La función decide cuántas diferencias tomar con la prueba KPSS, cuya hipótesis nula es que la serie ya es estable, y escoge el orden con el AICc, que castiga los parámetros más suave que el SBC; por eso se queda con el MA(1) y no con el modelo más sencillo que prefiere el SBC.
+
+## Validación del modelo elegido: ARIMA(0,1,1) con constante
+
+### Raíces
+
+```{r}
+raices_011 <- raices_modelo(modelo_011$modelo, "ARIMA(0,1,1) con constante")
+raices_011$Raiz <- round(Re(raices_011$Raiz), 4)
+knitr::kable(raices_011, digits = 4, caption = "Raíces de los polinomios (signo de arima())")
+```
+
+Para el modelo ARIMA(0,1,1) con constante no hay raíces autorregresivas, puesto que no incluye componente AR; por la misma razón no puede haber factores comunes entre $\hat\phi(B)$ y $\hat\theta(B)$. En cuanto al componente de promedio móvil, la raíz de $\hat\theta(B)$ tiene módulo `r round(raices_011$Modulo[raices_011$Parte == "MA"], 2)`. Como este valor es mayor que uno, la raíz se encuentra fuera del círculo unitario y el componente MA satisface la condición de invertibilidad. Además, la raíz está alejada de la unidad, por lo que no se observa evidencia de una raíz MA cercana a uno que pueda sugerir una diferenciación excesiva.
+
+### Prueba t del coeficiente de promedio móvil y correlación de los estimadores
+
+```{r}
+# Extraer estimación y error estándar del MA(1)
+estimacion <- coef(modelo_011$modelo)["ma1"]
+
+error_estandar <- sqrt(
+  diag(modelo_011$modelo$var.coef)
+)["ma1"]
+
+# Grados de libertad
+n <- length(na.omit(residuals(modelo_011$modelo)))
+k <- length(coef(modelo_011$modelo))
+gl <- n - k
+
+# Estadístico t
+t_obs <- as.numeric(estimacion / error_estandar)
+
+# Valor crítico y valor p
+t_critico <- qt(0.975, df = gl)
+p_valor <- 2 * pt(-abs(t_obs), df = gl)
+
+data.frame(
+  Parametro = "ma1",
+  Estimacion = estimacion,
+  Error_Estandar = error_estandar,
+  Grados_libertad = gl,
+  Estadistico_t = t_obs,
+  Valor_critico = t_critico,
+  Valor_p = p_valor
+)
+```
+
+**1. Hipótesis.** 
+
+$H_0:\theta_1=0$ vs $H_1:\theta_1\neq 0$ 
+
+(último, y único, coeficiente de la parte de promedio móvil; no hay parte autorregresiva).
+
+**2. Estadístico y distribución.**
+
+$t=\hat\theta_1/EE(\hat\theta_1)$, 
+
+que bajo $H_0$ se compara con una $t$ de Student con $N-M=$ `r gl` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si
+
+$|t|>$ `r round(t_critico, 3)` (cuantil 0,975 de la $t$ con `r gl` grados de libertad).
+
+**4. Valor observado.** 
+
+- $\hat\theta_1=$ `r round(-estimacion, 4)` (en el signo del curso; el paquete reporta $\text{ma}_1=$ `r round(estimacion, 4)`), 
+
+- $EE=$ `r round(error_estandar, 4)`
+
+- $t=$ `r round(-t_obs, 3)` (en el signo del curso)  
+
+- valor p $=$ `r round(p_valor, 3)`.
+
+**5. Decisión.** `r ifelse(abs(t_obs) > t_critico, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura:** El coeficiente del promedio móvil es estadísticamente distinto de cero al 5 %: el valor absoluto del estadístico, `r round(abs(t_obs), 3)`, supera el valor crítico de `r round(t_critico, 3)` y el valor p es `r round(p_valor, 3)`. La evidencia a favor de incluir el término MA(1) es `r ifelse(p_valor > 0.01, "moderada", "fuerte")`, por lo que el término aporta información al modelo y se mantiene. El signo negativo de $\hat\theta_1$ y de $t$ viene de la convención del curso ($1-\theta_1B$), en la que $\hat\theta_1=-\text{ma}_1$; lo que se compara con el valor crítico es el valor absoluto, así que el signo no cambia la decisión.
+
+```{r}
+# Convertir la matriz en un data frame
+matriz_cor <- cov2cor(modelo_011$modelo$var.coef)
+
+datos_cor <- as.data.frame(as.table(matriz_cor))
+
+names(datos_cor) <- c("Parametro1", "Parametro2", "Correlacion")
+
+# Gráfico de correlaciones
+grafico_cor1 <- ggplot(datos_cor, aes(
+  x = Parametro1, y = Parametro2,
+  fill = Correlacion
+)) +
+  geom_tile(color = "white", linewidth = 1) +
+  geom_text(
+    aes(label = round(Correlacion, 3)),
+    color = "black",
+    size = 4
+  ) +
+  scale_fill_gradient2(
+    low = "#D1C4E9",
+    mid = "#9575CD",
+    high = "#4A148C",
+    midpoint = 0,
+    limits = c(-1, 1)
+  ) +
+  labs(
+    title = "Matriz de correlaciones de los estimadores",
+    subtitle = "Modelo ARIMA(0,1,1)",
+    x = NULL,
+    y = NULL,
+    fill = "Correlación"
+  ) +
+  coord_equal() +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.text = element_text(color = "black")
+  )
+
+grafico_cor1
+
+ggplot2::ggsave(
+  "../figs/serie-3-matriz-correlaciones.png",
+  grafico_cor1,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+```
+
+La matriz de correlaciones de los estimadores del modelo ARIMA(0,1,1) con constante presenta una correlación de 0.0079 entre los estimadores de `ma1` y `intercept`. Este valor es cercano a cero, por lo que no se observa una relación lineal importante entre las estimaciones de ambos parámetros. Al considerar este resultado junto con la prueba t del último coeficiente, que permitió rechazar la hipótesis nula de que el coeficiente MA(1) es igual a cero al nivel del 5 %, no se encuentra evidencia de redundancia entre los parámetros estimados. Por el contrario, el coeficiente MA(1) resulta significativo y su estimación no presenta una dependencia lineal relevante con la estimación de la constante.
+
+### Residuos
+
+```{r}
+residuos_011 <- as.numeric(residuals(modelo_011$modelo))
+datos_res_011 <- tibble::tibble(fecha = serie3$fecha[-1], y = residuos_011)
+
+panel_res_011 <- panel_diagnostico(
+  datos_res_011,
+  nombre = "Residuos ARIMA(0,1,1)",
+  nombre_y = "Residuos"
+)
+print(panel_res_011)
+
+ggplot2::ggsave("../figs/serie-3-diagnostico-arima011.png", panel_res_011,
+                width = 10, height = 9, dpi = 300)
+```
+
+
+Los residuos del modelo ARIMA(0,1,1) con constante se mantienen alrededor de cero y no muestran un comportamiento definido. Además, en los gráficos de ACF y PACF, las barras se encuentran dentro de las líneas rojas (la del rezago 16 queda justo en el límite, pero es una barra aislada), lo que indica que no hay autocorrelaciones importantes. En general, esto sugiere que el modelo representa adecuadamente la serie y que sus residuos no presentan relaciones claras entre sí.
+
+#### Prueba de Ljung y Box
+
+Se prueba con $m=12,\,24,\,36$. Se escogen 12, 24 y 36 porque 36 es aproximadamente un cuarto del número de residuos, el máximo que da una prueba confiable, y los otros dos permiten mirar el comportamiento a corto, mediano y largo plazo; no se justifican por estacionalidad, porque la serie no la tiene.
+
+```{r}
+ljung_011 <- ljung_box(modelo_011$modelo, nombre = "ARIMA(0,1,1) con constante", m = c(12, 24, 36))
+
+tabla_ljung <- rbind(ljung_011)
+knitr::kable(tabla_ljung, digits = 4, caption = "Prueba de Ljung y Box")
+```
+
+**1. Hipótesis.** 
+
+$H_0:\rho_1(a)=\dots=\rho_m(a)=0$ vs $H_1$: al menos una $\rho_j(a)\neq 0$.
+
+**2. Estadístico y distribución.**
+
+$$Q(m)=n(n+2)\sum_{j=1}^{m}\frac{\hat\rho_j(a)^2}{n-j}\;\overset{a}{\sim}\;\chi^2_{m-p-q}$$
+
+con $p+q=1$ para el modelo elegido, así que los grados de libertad son $m-1$.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si 
+
+$Q(m)>\chi^2_{0,95;\,m-1}$ (columna `Valor_critico` de la tabla).
+
+**4. Valores observados (modelo elegido).** 
+
+- Para $m=12$: $Q=$ `r round(ljung_011$Estadistico_Q[1], 2)`, `r ljung_011$Grados_libertad[1]` gl, valor p `r round(ljung_011$Valor_p[1], 3)`. 
+
+- Para $m=24$: $Q=$ `r round(ljung_011$Estadistico_Q[2], 2)`, `r ljung_011$Grados_libertad[2]` gl, valor p `r round(ljung_011$Valor_p[2], 3)`. 
+
+- Para $m=36$: $Q=$ `r round(ljung_011$Estadistico_Q[3], 2)`, `r ljung_011$Grados_libertad[3]` gl, valor p `r round(ljung_011$Valor_p[3], 3)`.
+
+**5. Decisión.** `r ifelse(all(ljung_011$Valor_p > 0.05), "No se rechaza", "Se rechaza")` $H_0$ en los tres valores de $m$.
+
+**6. Lectura.** Los residuos no muestran relaciones entre sí en ninguno de los tres horizontes. Esto indica que el modelo logró recoger los patrones que había en la serie. Sin embargo, esto no significa que los residuos sean completamente independientes, sino que la prueba no encontró problemas. 
+
+### Normalidad de los residuos
+
+```{r}
+JB_011    <- tseries::jarque.bera.test(residuos_011)
+asimetria <- moments::skewness(residuos_011)
+curtosis  <- moments::kurtosis(residuos_011)
+n_jb      <- length(residuos_011)
+
+qqplot_011 <- ggplot2::ggplot(data.frame(residuos = residuos_011),
+                              ggplot2::aes(sample = residuos)) +
+  ggplot2::stat_qq() +
+  ggplot2::stat_qq_line(color = "purple") +
+  ggplot2::labs(title = "Gráfico Q-Q de los residuos",
+                subtitle = "ARIMA(0,1,1) con constante",
+                x = "Cuantiles teóricos normales", y = "Cuantiles de los residuos") +
+  ggplot2::theme_minimal()
+print(qqplot_011)
+
+ggplot2::ggsave("../figs/serie-3-qqplot-arima011.png", qqplot_011,
+                width = 8, height = 6, dpi = 300)
+```
+
+**1. Hipótesis.** 
+
+$H_0:S=0$ y $K=3$ (residuos normales) 
+
+$H_1:S\neq 0$ o $K\neq 3$, 
+
+con $S$ la asimetría y $K$ la curtosis.
+
+**2. Estadístico y distribución.**
+
+$$JB=\frac{n}{6}\Big[S^2+\frac{(K-3)^2}{4}\Big]\;\overset{a}{\sim}\;\chi^2_2.$$
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si 
+
+$JB>\chi^2_{0,95;\,2}=$ `r round(qchisq(0.95, 2), 4)`.
+
+**4. Valor observado.**
+
+- $S=$ `r round(asimetria, 4)`
+
+- $K=$ `r round(curtosis, 4)`
+- $JB=$ `r round(JB_011$statistic, 4)`
+- valor p $=$ `r round(JB_011$p.value, 4)`.
+
+**5. Decisión.** `r ifelse(JB_011$p.value < 0.05, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** Los residuos son compatibles con una distribución normal: casi no están inclinados hacia ningún lado (asimetría `r round(asimetria, 2)`) y su curtosis (`r round(curtosis, 2)`) es parecida a la de una normal. El gráfico Q-Q lo confirma, porque los puntos siguen de cerca la línea morada y solo se separan un poco en las puntas. La normalidad afecta sobre todo a los intervalos de predicción, que se construyen suponiendo errores normales, y a la validez exacta de las pruebas en muestras pequeñas. No cambia que los coeficientes estimados sean razonables ni que el pronóstico puntual sea el mejor posible en promedio.
+
+### Sobreajuste
+
+```{r}
+resultado_sobreajuste <- sobreajuste(
+  W = W,
+  modelo = modelo_011$modelo,
+  d=1,
+  nombre = "ARIMA(0,1,1) con constante"
+)
+
+tab_sob <- resultado_sobreajuste$tabla
+knitr::kable(tab_sob[, c("Modelo_ampliado", "Parametro_nuevo", "Estimacion",
+                         "Error_estandar", "Estadistico_t", "Grados_libertad",
+                         "Valor_critico", "Valor_p", "Decision")],
+             digits = 4, caption = "Ajuste con un coeficiente más")
+```
+
+#### Un coeficiente autorregresivo más: ARIMA(1,1,1)
+
+**1. Hipótesis.** 
+
+$H_0:\phi_1=0$ vs $H_1:\phi_1\neq 0$.
+
+**2. Estadístico y distribución.** 
+
+$t=\hat\phi_1/EE(\hat\phi_1)$, 
+
+$t$ de Student con $N-M=$ `r tab_sob$Grados_libertad[1]` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si 
+
+$|t|>$ `r round(tab_sob$Valor_critico[1], 3)`.
+
+**4. Valor observado.**
+
+- $\hat\phi_1=$ `r round(tab_sob$Estimacion[1], 4)`
+
+- $EE=$ `r round(tab_sob$Error_estandar[1], 4)`
+
+- $t=$ `r round(tab_sob$Estadistico_t[1], 3)` 
+
+- valor p $=$ `r round(tab_sob$Valor_p[1], 4)`.
+
+**5. Decisión.** `r ifelse(tab_sob$Valor_p[1] < 0.05, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** Agregar un término autorregresivo no mejora el modelo. Además, cuando se agrega un AR a un modelo que ya tiene un MA, los dos términos pueden taparse el efecto uno al otro, y por eso un coeficiente nuevo no significativo es una buena señal de que el modelo elegido no estaba incompleto en esa dirección.
+
+#### Un coeficiente de promedio móvil más: ARIMA(0,1,2)
+
+**1. Hipótesis.** 
+
+$H_0:\theta_2=0$ vs $H_1:\theta_2\neq 0$.
+
+**2. Estadístico y distribución.** 
+
+$t=\hat\theta_2/EE(\hat\theta_2)$
+
+$t$ de Student con `r tab_sob$Grados_libertad[2]` grados de libertad.
+
+**3. Región de rechazo al 5 %.** Se rechaza $H_0$ si 
+
+$|t|>$ `r round(tab_sob$Valor_critico[2], 3)`.
+
+**4. Valor observado.** 
+
+- $\hat\theta_2=$ `r round(-tab_sob$Estimacion[2], 4)` (signo del curso)
+
+- $EE=$ `r round(tab_sob$Error_estandar[2], 4)`
+
+- $t=$ `r round(-tab_sob$Estadistico_t[2], 3)` 
+
+- valor p $=$ `r round(tab_sob$Valor_p[2], 4)`.
+
+**5. Decisión.** `r ifelse(tab_sob$Valor_p[2] < 0.05, "Se rechaza", "No se rechaza")` $H_0$ al 5 %.
+
+**6. Lectura.** El segundo término de promedio móvil tampoco aporta nada. Como ninguna de las dos ampliaciones es significativa, el ARIMA(0,1,1) tiene el tamaño justo: no le falta ningún término evidente y no tiene términos de sobra.
+
+### El ciclo completo
+
+```{r}
+modelo_111 <- arima(W, order = c(1, 0, 1), include.mean = TRUE, method = "ML")
+modelo_012 <- arima(W, order = c(0, 0, 2), include.mean = TRUE, method = "ML")
+
+candidatos_s3 <- list(
+  "ARIMA(0,1,0)" = modelo_010$modelo,
+  "ARIMA(0,1,1)" = modelo_011$modelo,
+  "ARIMA(1,1,0)" = modelo_110$modelo,
+  "ARIMA(1,1,1)" = modelo_111,
+  "ARIMA(0,1,2)" = modelo_012
+)
+
+tabla_ciclo <- data.frame(
+  Modelo = names(candidatos_s3),
+  Parametros = sapply(candidatos_s3, function(mod) length(coef(mod))),
+  AIC = sapply(candidatos_s3, AIC),
+  BIC = sapply(candidatos_s3, BIC),
+  LB_p_m12 = sapply(candidatos_s3, function(mod)
+    ljung_box(mod, nombre = "modelo", m = 12)$Valor_p),
+  Resultado = c("El más sencillo; el SBC lo prefiere por menos de un punto",
+                "Elegido",
+                "Casi empatado con el MA(1); el intervalo de su coeficiente incluye el cero",
+                "El coeficiente AR agregado no es significativo",
+                "El coeficiente MA agregado no es significativo"),
+  row.names = NULL
+)
+
+knitr::kable(
+  tabla_ciclo,
+  digits = 3,
+  caption = "Candidatos probados (AIC y BIC de R, todos por máxima verosimilitud exacta sobre los mismos 143 datos de la serie diferenciada)"
+)
+```
+
+Para la serie 3, se eligió la transformación logarítmica, correspondiente a $\lambda=0$, y se aplicó una diferencia (d=1) para estabilizar la serie. La identificación y estimación consideraron tres modelos candidatos: ARIMA(0,1,0) con constante, ARIMA(0,1,1) con constante y ARIMA(1,1,0) con constante. El AIC y la selección automática favorecieron el modelo ARIMA(0,1,1), mientras que el SBC favoreció el modelo sin términos por una diferencia pequeña; el ARIMA(1,1,0) quedó casi empatado con el MA(1), pero el intervalo de su coeficiente incluye el cero. Finalmente, se seleccionó el ARIMA(0,1,1) con constante. En la validación, sus raíces quedaron lejos del círculo unitario y los residuos pasaron las pruebas de Ljung-Box y normalidad, por lo que no se encontró evidencia de autocorrelación ni de problemas importantes de normalidad. Además, ninguna de las ampliaciones probadas fue significativa. 
+
+
